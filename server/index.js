@@ -27,6 +27,17 @@ app.use('/api', (_req, res, next) => {
   next()
 })
 
+// Lightweight request log (helps diagnose 401/404/500 in API mode).
+app.use('/api', (req, res, next) => {
+  const startedAt = Date.now()
+  res.on('finish', () => {
+    const session = getSession(req)
+    const role = session ? ` role=${session.role}` : ''
+    console.log(`[api] ${req.method} ${req.originalUrl} -> ${res.statusCode}${role} ${Date.now() - startedAt}ms`)
+  })
+  next()
+})
+
 function cookieOptions() {
   return {
     httpOnly: true,
