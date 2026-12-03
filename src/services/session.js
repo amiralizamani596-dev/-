@@ -72,9 +72,10 @@ export async function getSession() {
   }
 
   try {
-    const res = await fetch(apiUrl('/api/auth/me'), {
+    const res = await fetch(`${apiUrl('/api/auth/me')}?_t=${Date.now()}`, {
       method: 'GET',
       credentials: 'include',
+      cache: 'no-store',
     })
     const data = await readJson(res)
     if (res.ok && data?.ok) return data

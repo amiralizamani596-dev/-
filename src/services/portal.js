@@ -14,7 +14,12 @@ async function readJson(res) {
 }
 
 async function request(path, { method = 'GET', body } = {}) {
-  const res = await fetch(apiUrl(path), {
+  // Cache-buster for GETs: guarantees a fresh response even if a browser or
+  // proxy ignores the no-store headers and reuses a cached (304/empty) body.
+  const url = method === 'GET'
+    ? `${apiUrl(path)}${path.includes('?') ? '&' : '?'}_t=${Date.now()}`
+    : apiUrl(path)
+  const res = await fetch(url, {
     method,
     credentials: 'include',
     cache: 'no-store',
