@@ -17,6 +17,7 @@ async function request(path, { method = 'GET', body } = {}) {
   const res = await fetch(apiUrl(path), {
     method,
     credentials: 'include',
+    cache: 'no-store',
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
   })

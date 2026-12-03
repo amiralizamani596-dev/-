@@ -18,9 +18,14 @@ const DEMO_USERS = {
 /** @type {Map<string, { role: string, username: string, displayName: string, createdAt: number }>} */
 const sessions = new Map()
 
+app.disable('etag')
 app.use(cors({ origin: true, credentials: true }))
 app.use(express.json())
 app.use(cookieParser())
+app.use('/api', (_req, res, next) => {
+  res.set('Cache-Control', 'no-store')
+  next()
+})
 
 function cookieOptions() {
   return {
