@@ -296,6 +296,8 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   const [adminReportsFilter, setAdminReportsFilter] = useState('all')
   const [portalLoading, setPortalLoading] = useState(!isMockMode)
   const [portalApiError, setPortalApiError] = useState('')
+  const [portalApiReason, setPortalApiReason] = useState('')
+  const [portalReloadKey, setPortalReloadKey] = useState(0)
   const toastTimer = useRef(null)
   const modalRef = useRef(null)
   const lastFocusRef = useRef(null)
@@ -980,11 +982,13 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     let cancelled = false
     setPortalLoading(true)
     setPortalApiError('')
+    setPortalApiReason('')
     getPortalBootstrap()
       .then((res) => {
         if (cancelled) return
         if (!res.ok) {
           setPortalApiError(res.message || 'بارگذاری اطلاعات پنل ناموفق بود.')
+          setPortalApiReason(res.reason || '')
           setPortalLoading(false)
           return
         }
@@ -1009,10 +1013,11 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       .catch(() => {
         if (cancelled) return
         setPortalApiError('بارگذاری اطلاعات پنل ناموفق بود.')
+        setPortalApiReason('network_error')
         setPortalLoading(false)
       })
     return () => { cancelled = true }
-  }, [role])
+  }, [role, portalReloadKey])
 
   useEffect(() => {
     setActiveSection('dashboard')
@@ -1086,7 +1091,25 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
         {!isMockMode && (portalLoading || portalApiError) && (
           <div className="container" style={{ marginTop: '1rem' }}>
             <div className={`card ${portalApiError ? 'portal-empty-state' : ''}`} role="status" style={{ padding: '1rem 1.25rem' }}>
-              {portalLoading ? 'در حال بارگذاری اطلاعات پنل از سرور...' : portalApiError}
+              {portalLoading ? (
+                'در حال بارگذاری اطلاعات پنل از سرور...'
+              ) : (
+                <>
+                  <strong style={{ display: 'block', marginBottom: '.5rem' }}>بارگذاری اطلاعات پنل ناموفق بود</strong>
+                  <p style={{ margin: '0 0 .75rem' }}>{portalApiError}</p>
+                  <div className="portal-inline-actions">
+                    {portalApiReason === 'unauthorized' ? (
+                      <button type="button" className="btn btn-primary" onClick={onBack}>
+                        بازگشت و ورود مجدد
+                      </button>
+                    ) : (
+                      <button type="button" className="btn btn-primary" onClick={() => setPortalReloadKey((k) => k + 1)}>
+                        تلاش دوباره
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         )}
