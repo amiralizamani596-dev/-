@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { signIn } from '../services/session'
+import { signIn, signUp } from '../services/session'
+import { isMockMode } from '../config/app'
 
 export default function LoginPage({
   onSuccess,
@@ -24,11 +25,23 @@ export default function LoginPage({
   footnote = 'در صورت فراموشی اطلاعات ورود، با مسئول مدرسه یا پشتیبانی تماس بگیرید.',
   backLabel = 'بازگشت به سایت',
 }) {
+  const [mode, setMode] = useState('signin') // 'signin' | 'signup'
   const [username, setUsername] = useState('')
+  const [displayName, setDisplayName] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+
+  const isSignup = mode === 'signup'
+  const canSignup = !isMockMode
+
+  const switchMode = (next) => {
+    if (next === mode) return
+    setMode(next)
+    setError('')
+    setPassword('')
+  }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
@@ -41,21 +54,34 @@ export default function LoginPage({
       setError('لطفاً نام کاربری و رمز عبور را وارد کنید.')
       return
     }
+    if (isSignup && u.length < 3) {
+      setError('نام کاربری باید حداقل ۳ نویسه باشد.')
+      return
+    }
+    if (isSignup && p.length < 4) {
+      setError('رمز عبور باید حداقل ۴ نویسه باشد.')
+      return
+    }
 
     setSubmitting(true)
     try {
-      const result = await signIn(role, u, p)
+      const result = isSignup
+        ? await signUp(role, u, p, displayName.trim())
+        : await signIn(role, u, p)
+
       if (result?.ok) {
         onSuccess?.(result)
       } else if (result?.reason === 'invalid_credentials') {
         setError('نام کاربری یا رمز عبور نادرست است.')
+      } else if (result?.reason === 'username_taken') {
+        setError('این نام کاربری قبلاً ثبت شده است. نام دیگری انتخاب کنید.')
       } else if (result?.message) {
         setError(result.message)
       } else {
-        setError('ورود انجام نشد. لطفاً دوباره تلاش کنید.')
+        setError(isSignup ? 'ثبت‌نام انجام نشد. لطفاً دوباره تلاش کنید.' : 'ورود انجام نشد. لطفاً دوباره تلاش کنید.')
       }
     } catch {
-      setError('خطا در ورود. لطفاً دوباره تلاش کنید.')
+      setError(isSignup ? 'خطا در ثبت‌نام. لطفاً دوباره تلاش کنید.' : 'خطا در ورود. لطفاً دوباره تلاش کنید.')
     } finally {
       setSubmitting(false)
     }
@@ -90,6 +116,44 @@ export default function LoginPage({
             </div>
 
             <form className="login-form" onSubmit={handleSubmit} noValidate>
+              {canSignup && (
+                <div className="login-tabs" role="tablist" aria-label="ورود یا ثبت‌نام">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={!isSignup}
+                    className={`login-tab${!isSignup ? ' is-active' : ''}`}
+                    onClick={() => switchMode('signin')}
+                  >
+                    ورود
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isSignup}
+                    className={`login-tab${isSignup ? ' is-active' : ''}`}
+                    onClick={() => switchMode('signup')}
+                  >
+                    ثبت‌نام
+                  </button>
+                </div>
+              )}
+
+              {isSignup && (
+                <label className="login-field">
+                  <span>نام نمایشی (اختیاری)</span>
+                  <input
+                    type="text"
+                    name="displayName"
+                    autoComplete="name"
+                    inputMode="text"
+                    placeholder="مثلاً علی رضایی"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                  />
+                </label>
+              )}
+
               <label className="login-field">
                 <span>نام کاربری</span>
                 <input
@@ -111,8 +175,8 @@ export default function LoginPage({
                   <input
                     type={showPassword ? 'text' : 'password'}
                     name="password"
-                    autoComplete="current-password"
-                    placeholder="رمز عبور خود را وارد کنید"
+                    autoComplete={isSignup ? 'new-password' : 'current-password'}
+                    placeholder={isSignup ? 'یک رمز عبور بسازید (حداقل ۴ نویسه)' : 'رمز عبور خود را وارد کنید'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     aria-invalid={error ? 'true' : 'false'}
@@ -136,12 +200,16 @@ export default function LoginPage({
               )}
 
               <button type="submit" className="btn btn-primary login-submit" disabled={submitting}>
-                {submitting ? 'در حال بررسی...' : submitLabel}
+                {submitting ? 'در حال بررسی...' : isSignup ? 'ساخت حساب' : submitLabel}
               </button>
             </form>
 
             <div className="login-card-foot">
-              <p className="muted">{footnote}</p>
+              <p className="muted">
+                {isSignup
+                  ? 'با ساخت حساب، رمز عبور شما به‌صورت امن (هش bcrypt) در سرور ذخیره می‌شود.'
+                  : footnote}
+              </p>
             </div>
           </section>
 

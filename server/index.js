@@ -2,7 +2,7 @@ import cors from 'cors'
 import express from 'express'
 import cookieParser from 'cookie-parser'
 import crypto from 'node:crypto'
-import bcrypt from 'bcryptjs'
+import { findUser, verifyPassword, registerUser, publicUser } from './users.js'
 
 const app = express()
 const PORT = Number(process.env.PORT || 3001)
@@ -10,29 +10,8 @@ const SESSION_COOKIE = 'madreseyar_session'
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12 // 12 hours
 const isProd = process.env.NODE_ENV === 'production'
 
-// Passwords are stored as bcrypt hashes, never in plaintext.
-// Demo password for all three accounts: "1234".
-// Generate a new hash with: npm --prefix server run hash -- "your-password"
-const DEMO_USERS = {
-  student: {
-    username: 'student',
-    passwordHash: '$2b$10$PQbzbjHwecxySBAiPdrwB.CkKiChOSPoJSjAjxP7YJ5c8fyfwSPVm',
-    role: 'student',
-    displayName: 'دانش‌آموز',
-  },
-  teacher: {
-    username: 'teacher',
-    passwordHash: '$2b$10$6STxY.I6xlHBQcSPf4yOhuUjSRS4mKTh/sD.OFICUYzUyeTVC4qwu',
-    role: 'teacher',
-    displayName: 'دبیر',
-  },
-  admin: {
-    username: 'admin',
-    passwordHash: '$2b$10$IrEXyjP3ACVrkkhS.kX3ROXjatGPrk8vPmgWkbS5EDaLRMyqn3PAy',
-    role: 'admin',
-    displayName: 'مدیر',
-  },
-}
+// Users (with bcrypt password hashes) live in server/data/users.json via ./users.js.
+// Demo accounts are seeded on first run: student/teacher/admin with password "1234".
 
 /** @type {Map<string, { role: string, username: string, displayName: string, createdAt: number }>} */
 const sessions = new Map()
@@ -218,31 +197,27 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'madreseyar-server', time: new Date().toISOString() })
 })
 
+const ROLES = ['student', 'teacher', 'admin']
+
 app.post('/api/auth/login', async (req, res) => {
   const { role, username, password } = req.body || {}
 
-  if (!role || !DEMO_USERS[role]) {
+  if (!role || !ROLES.includes(role)) {
     return res.status(400).json({ ok: false, reason: 'invalid_role', message: 'نقش نامعتبر است.' })
   }
   if (typeof username !== 'string' || typeof password !== 'string') {
     return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'نام کاربری یا رمز عبور نامعتبر است.' })
   }
 
-  const expected = DEMO_USERS[role]
-  const u = username.trim()
+  const user = findUser(username)
   // Always run bcrypt.compare so a wrong username does not leak via timing.
-  const passwordMatches = await bcrypt.compare(password, expected.passwordHash)
-  const ok = u === expected.username && passwordMatches
+  const passwordMatches = await verifyPassword(user, password)
+  const ok = Boolean(user) && user.role === role && passwordMatches
 
   if (!ok) {
     return res.status(401).json({ ok: false, reason: 'invalid_credentials', message: 'نام کاربری یا رمز عبور نادرست است.' })
   }
 
-  const user = {
-    username: expected.username,
-    role: expected.role,
-    displayName: expected.displayName,
-  }
   const sessionId = createSession(user)
   res.cookie(SESSION_COOKIE, sessionId, cookieOptions())
 
@@ -250,7 +225,47 @@ app.post('/api/auth/login', async (req, res) => {
     ok: true,
     role,
     mode: 'api',
-    user,
+    user: publicUser(user),
+  })
+})
+
+app.post('/api/auth/register', async (req, res) => {
+  const { role, username, password, displayName } = req.body || {}
+
+  if (!role || !ROLES.includes(role)) {
+    return res.status(400).json({ ok: false, reason: 'invalid_role', message: 'نقش نامعتبر است.' })
+  }
+  if (typeof username !== 'string' || typeof password !== 'string') {
+    return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'نام کاربری یا رمز عبور نامعتبر است.' })
+  }
+
+  const u = username.trim()
+  if (u.length < 3) {
+    return res.status(400).json({ ok: false, reason: 'username_too_short', message: 'نام کاربری باید حداقل ۳ نویسه باشد.' })
+  }
+  if (password.length < 4) {
+    return res.status(400).json({ ok: false, reason: 'password_too_short', message: 'رمز عبور باید حداقل ۴ نویسه باشد.' })
+  }
+
+  const result = await registerUser({
+    username: u,
+    password,
+    role,
+    displayName: typeof displayName === 'string' ? displayName : '',
+  })
+
+  if (!result.ok) {
+    return res.status(409).json({ ok: false, reason: 'username_taken', message: 'این نام کاربری قبلاً ثبت شده است.' })
+  }
+
+  const sessionId = createSession(result.user)
+  res.cookie(SESSION_COOKIE, sessionId, cookieOptions())
+
+  return res.status(201).json({
+    ok: true,
+    role,
+    mode: 'api',
+    user: publicUser(result.user),
   })
 })
 

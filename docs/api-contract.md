@@ -32,7 +32,25 @@ Success 200:
 ```
 Errors: `400 invalid_role|invalid_payload`, `401 invalid_credentials`
 
-**Security:** passwords are stored as **bcrypt hashes** (`bcryptjs`) and verified with `bcrypt.compare`; the server never stores or returns plaintext passwords. Generate a new hash with:
+### POST `/api/auth/register` (sign up)
+Request:
+```json
+{ "role": "student|teacher|admin", "username": "string", "password": "string", "displayName": "string (optional)" }
+```
+Success 201:
+```json
+{
+  "ok": true,
+  "role": "student",
+  "mode": "api",
+  "user": { "username": "ali", "role": "student", "displayName": "علی" }
+}
+```
+Errors: `400 invalid_role|invalid_payload|username_too_short|password_too_short`, `409 username_taken`
+
+On success a session cookie is set, so the client can go straight to the portal.
+
+**Security:** passwords are stored as **bcrypt hashes** (`bcryptjs`) and verified with `bcrypt.compare`; the server never stores or returns plaintext passwords. Registered users live in `server/data/users.json` (git-ignored), seeded on first run with the three demo accounts. Generate a standalone hash with:
 ```bash
 npm --prefix server run hash -- "your-password"
 ```

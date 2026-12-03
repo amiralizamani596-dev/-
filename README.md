@@ -37,9 +37,11 @@ cmd /c npm --prefix server run dev
 - پیش‌فرض سرور: `http://localhost:3001`
 - سلامت سرویس: `GET /api/health`
 - ورود: `POST /api/auth/login` با بدنه JSON `{ "role": "student|teacher|admin", "username": "...", "password": "..." }`
+- ثبت‌نام: `POST /api/auth/register` با بدنه JSON `{ "role": "...", "username": "...", "password": "...", "displayName": "..." }`
 - نشست فعلی (کوکی): `GET /api/auth/me`
 - خروج: `POST /api/auth/logout`
 - رمزها در بک‌اند به‌صورت **هش bcrypt** ذخیره می‌شوند (نه متن ساده) و هنگام ورود با `bcrypt.compare` بررسی می‌شوند
+- کاربران ثبت‌نام‌شده در `server/data/users.json` ذخیره می‌شوند (این پوشه در git نادیده گرفته می‌شود)
 - ساخت هش جدید: `cmd /c npm --prefix server run hash -- "رمز-جدید"`
 
 ## اتصال فرانت‌اند به بک‌اند (حالت API)
@@ -63,7 +65,7 @@ cmd /c npm --prefix server run dev
 
 این اطلاعات در هر دو بخش زیر هماهنگ نگه داشته شده‌اند:
 - فرانت‌اند (Mock): `src/config/auth.js`
-- بک‌اند نمونه: `server/index.js` (رمزها به‌صورت هش bcrypt در `DEMO_USERS.passwordHash`)
+- بک‌اند (API): کاربران در `server/data/users.json` با هش bcrypt؛ حساب‌های دمو در اولین اجرا ساخته می‌شوند (`server/users.js`)
 
 ## قابلیت‌های پیاده‌سازی‌شده (خلاصه)
 - لندینگ معرفی سامانه + بخش‌های امکانات، نقش‌ها، راه‌اندازی، امنیت، پرسش‌ها و راهنما
@@ -75,7 +77,8 @@ cmd /c npm --prefix server run dev
 - حفظ وضعیت نشست در `sessionStorage` و همگام‌سازی view با hash آدرس
 - عنوان صفحه (`document.title`) پویا بر اساس بخش/نقش
 - لایه سرویس احراز هویت با پشتیبانی `mock/api` (`src/services/session.js`)
-- در حالت `api`: ورود/خروج و بررسی نشست از طریق بک‌اند با **کوکی نشست HttpOnly** (`/api/auth/login`, `/api/auth/me`, `/api/auth/logout`)؛ در حالت `mock` رفتار قبلی بدون بک‌اند حفظ می‌شود
+- در حالت `api`: ورود، **ثبت‌نام**، خروج و بررسی نشست از طریق بک‌اند با **کوکی نشست HttpOnly** (`/api/auth/login`, `/api/auth/register`, `/api/auth/me`, `/api/auth/logout`)؛ در حالت `mock` رفتار قبلی بدون بک‌اند حفظ می‌شود
+- هر کاربر ثبت‌نام‌شده رمز مخصوص خودش را دارد و به‌صورت هش bcrypt روی سرور ذخیره می‌شود
 
 ## نکات مهم برای توسعه بک‌اند (قابل برگشت)
 - **حالت پیش‌فرض `mock` است**؛ بدون تغییر env رفتار فعلی فرانت‌اند حفظ می‌شود.

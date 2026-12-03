@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# Local backend data (registered users with password hashes)
+server/data/
+
 # Environment files (keep examples)
 .env
 .env.*
