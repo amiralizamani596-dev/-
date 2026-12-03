@@ -270,6 +270,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   const [modalError, setModalError] = useState('')
   const [activeSection, setActiveSection] = useState('dashboard')
   const [studentHomework, setStudentHomework] = useState(studentHomeworkSeed)
+  const [studentGrades, setStudentGrades] = useState(studentGradesSeed)
   const [studentMessages, setStudentMessages] = useState(studentMessagesSeed)
   const [teacherAttendance, setTeacherAttendance] = useState(teacherAttendanceSeed)
   const [teacherGrades, setTeacherGrades] = useState(teacherGradesSeed)
@@ -278,7 +279,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   const [adminStudents, setAdminStudents] = useState(adminStudentsSeed)
   const [adminClasses, setAdminClasses] = useState(adminClassesSeed)
   const [adminAnnouncements, setAdminAnnouncements] = useState(adminAnnouncementsSeed)
-  const [adminReports] = useState(adminReportsSeed)
+  const [adminReports, setAdminReports] = useState(adminReportsSeed)
   const [studentHomeworkQuery, setStudentHomeworkQuery] = useState('')
   const [studentHomeworkFilter, setStudentHomeworkFilter] = useState('all')
   const [studentMessagesQuery, setStudentMessagesQuery] = useState('')
@@ -410,10 +411,10 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   }
 
   const studentAverage = useMemo(() => {
-    if (!studentGradesSeed.length) return 0
-    const sum = studentGradesSeed.reduce((acc, g) => acc + g.score, 0)
-    return (sum / studentGradesSeed.length).toFixed(1)
-  }, [])
+    if (!studentGrades.length) return 0
+    const sum = studentGrades.reduce((acc, g) => acc + (Number(g.score) || 0), 0)
+    return (sum / studentGrades.length).toFixed(1)
+  }, [studentGrades])
 
   const unreadMessagesCount = studentMessages.filter((m) => !m.read).length
   const pendingHomeworkCount = studentHomework.filter((hw) => hw.status !== 'submitted').length
@@ -1010,10 +1011,12 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
         }
         setPortalLoading(false)
       })
-      .catch(() => {
+      .catch((err) => {
         if (cancelled) return
-        setPortalApiError('بارگذاری اطلاعات پنل ناموفق بود.')
-        setPortalApiReason('network_error')
+        setPortalApiError(
+          `بارگذاری اطلاعات پنل ناموفق بود.${import.meta.env.DEV && err?.message ? ` (${err.message})` : ''}`,
+        )
+        setPortalApiReason('client_error')
         setPortalLoading(false)
       })
     return () => { cancelled = true }
@@ -1096,7 +1099,12 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
               ) : (
                 <>
                   <strong style={{ display: 'block', marginBottom: '.5rem' }}>بارگذاری اطلاعات پنل ناموفق بود</strong>
-                  <p style={{ margin: '0 0 .75rem' }}>{portalApiError}</p>
+                  <p style={{ margin: '0 0 .5rem' }}>{portalApiError}</p>
+                  {portalApiReason && (
+                    <p style={{ margin: '0 0 .75rem', fontSize: '.8rem', color: 'var(--muted)' }}>
+                      کد خطا: {portalApiReason}
+                    </p>
+                  )}
                   <div className="portal-inline-actions">
                     {portalApiReason === 'unauthorized' ? (
                       <button type="button" className="btn btn-primary" onClick={onBack}>
@@ -1350,10 +1358,10 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
               </div>
               <div className="portal-mini-stats">
                 <div className="portal-mini-stat card"><span>میانگین نمونه</span><strong>{studentAverage}</strong></div>
-                <div className="portal-mini-stat card"><span>تعداد ارزیابی‌ها</span><strong>{studentGradesSeed.length}</strong></div>
+                <div className="portal-mini-stat card"><span>تعداد ارزیابی‌ها</span><strong>{studentGrades.length}</strong></div>
                 <div className="portal-mini-stat card"><span>وضعیت کلی</span><strong>رو به پیشرفت</strong></div>
               </div>
-              {studentGradesSeed.length ? (
+              {studentGrades.length ? (
                 <div className="card portal-table-card">
                   <div className="portal-table-wrap">
                     <table className="portal-table">
@@ -1367,7 +1375,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                         </tr>
                       </thead>
                       <tbody>
-                        {studentGradesSeed.map((g) => (
+                        {studentGrades.map((g) => (
                           <tr key={g.id}>
                             <td>{g.subject}</td>
                             <td>{g.assessment}</td>

@@ -33,7 +33,18 @@ app.use('/api', (req, res, next) => {
   res.on('finish', () => {
     const session = getSession(req)
     const role = session ? ` role=${session.role}` : ''
-    console.log(`[api] ${req.method} ${req.originalUrl} -> ${res.statusCode}${role} ${Date.now() - startedAt}ms`)
+    const ua = req.get('user-agent') || ''
+    const client = ua.includes('OpenCode')
+      ? 'opencode'
+      : ua.includes('Electron')
+        ? 'electron'
+        : ua.includes('PowerShell')
+          ? 'powershell'
+          : ua.includes('Chrome')
+            ? 'chrome'
+            : 'other'
+    const cookie = req.get('cookie') ? 'cookie=yes' : 'cookie=no'
+    console.log(`[api] ${req.method} ${req.originalUrl} -> ${res.statusCode}${role} client=${client} ${cookie} ${Date.now() - startedAt}ms`)
   })
   next()
 })
