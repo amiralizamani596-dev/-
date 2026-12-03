@@ -32,6 +32,11 @@ Success 200:
 ```
 Errors: `400 invalid_role|invalid_payload`, `401 invalid_credentials`
 
+**Security:** passwords are stored as **bcrypt hashes** (`bcryptjs`) and verified with `bcrypt.compare`; the server never stores or returns plaintext passwords. Generate a new hash with:
+```bash
+npm --prefix server run hash -- "your-password"
+```
+
 ### GET `/api/auth/me`
 Success 200: same shape as login (without password), from active session.  
 Errors: `401 unauthorized`

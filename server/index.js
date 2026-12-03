@@ -2,6 +2,7 @@ import cors from 'cors'
 import express from 'express'
 import cookieParser from 'cookie-parser'
 import crypto from 'node:crypto'
+import bcrypt from 'bcryptjs'
 
 const app = express()
 const PORT = Number(process.env.PORT || 3001)
@@ -9,10 +10,28 @@ const SESSION_COOKIE = 'madreseyar_session'
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12 // 12 hours
 const isProd = process.env.NODE_ENV === 'production'
 
+// Passwords are stored as bcrypt hashes, never in plaintext.
+// Demo password for all three accounts: "1234".
+// Generate a new hash with: npm --prefix server run hash -- "your-password"
 const DEMO_USERS = {
-  student: { username: 'student', password: '1234', role: 'student', displayName: 'دانش‌آموز' },
-  teacher: { username: 'teacher', password: '1234', role: 'teacher', displayName: 'دبیر' },
-  admin: { username: 'admin', password: '1234', role: 'admin', displayName: 'مدیر' },
+  student: {
+    username: 'student',
+    passwordHash: '$2b$10$PQbzbjHwecxySBAiPdrwB.CkKiChOSPoJSjAjxP7YJ5c8fyfwSPVm',
+    role: 'student',
+    displayName: 'دانش‌آموز',
+  },
+  teacher: {
+    username: 'teacher',
+    passwordHash: '$2b$10$6STxY.I6xlHBQcSPf4yOhuUjSRS4mKTh/sD.OFICUYzUyeTVC4qwu',
+    role: 'teacher',
+    displayName: 'دبیر',
+  },
+  admin: {
+    username: 'admin',
+    passwordHash: '$2b$10$IrEXyjP3ACVrkkhS.kX3ROXjatGPrk8vPmgWkbS5EDaLRMyqn3PAy',
+    role: 'admin',
+    displayName: 'مدیر',
+  },
 }
 
 /** @type {Map<string, { role: string, username: string, displayName: string, createdAt: number }>} */
@@ -199,7 +218,7 @@ app.get('/api/health', (_req, res) => {
   res.json({ ok: true, service: 'madreseyar-server', time: new Date().toISOString() })
 })
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const { role, username, password } = req.body || {}
 
   if (!role || !DEMO_USERS[role]) {
@@ -211,7 +230,9 @@ app.post('/api/auth/login', (req, res) => {
 
   const expected = DEMO_USERS[role]
   const u = username.trim()
-  const ok = u === expected.username && password === expected.password
+  // Always run bcrypt.compare so a wrong username does not leak via timing.
+  const passwordMatches = await bcrypt.compare(password, expected.passwordHash)
+  const ok = u === expected.username && passwordMatches
 
   if (!ok) {
     return res.status(401).json({ ok: false, reason: 'invalid_credentials', message: 'نام کاربری یا رمز عبور نادرست است.' })
