@@ -10,9 +10,9 @@ export default function Footer() {
     <footer id="contact" className="site-footer">
       <div className="container footer-cta card">
         <div>
-          <span className="eyebrow">در ارتباط باشید</span>
-          <h2>مدرسه‌تان را امروز هوشمندتر کنید</h2>
-          <p>برای آشنایی بیشتر، دریافت مشاوره یا راه‌اندازی سامانه، با ما در تماس باشید.</p>
+          <span className="eyebrow">با ما در تماس باشید</span>
+          <h2>مدرسه‌تان را همین امروز هوشمندتر کنید</h2>
+          <p>برای آشنایی بیشتر، گرفتن مشاوره یا راه‌اندازی سامانه با ما تماس بگیرید.</p>
         </div>
         <div className="footer-cta-actions">
           <a href="tel:09399080218" className="btn btn-primary">تماس: ۰۹۳۹۹۰۸۰۲۱۸</a>
@@ -26,7 +26,7 @@ export default function Footer() {
             <span className="brand-mark" aria-hidden="true">م</span>
             <span className="brand-text"><strong>مدرسه‌یار</strong><small>سامانه هوشمند مدیریت مدرسه</small></span>
           </div>
-          <p>سامانه مدیریت مدرسه و اطلاع‌رسانی به اولیا؛ حضور و غیاب، نمرات، کارنامه و ارتباط با خانواده در یک بستر یکپارچه و امن.</p>
+          <p>سامانه مدیریت مدرسه و اطلاع‌رسانی به خانواده‌ها؛ حضور و غیاب، نمرات، کارنامه و ارتباط با اولیا در یک بستر یکپارچه و امن.</p>
         </div>
 
         <div className="footer-cols">
@@ -54,7 +54,7 @@ export default function Footer() {
 
       <div className="container footer-bottom">
         <p>© {year} مدرسه‌یار — تمامی حقوق محفوظ است.</p>
-        <p className="muted">ساخته‌شده برای مدرسه‌های ایران</p>
+        <p className="muted">طراحی‌شده برای مدرسه‌های ایران</p>
       </div>
     </footer>
   )
