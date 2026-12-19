@@ -63,6 +63,7 @@ export const portalApi = {
     saveAttendance: (body) => mutation('/api/portal/teacher/attendance', 'PUT', body),
     updateGrade: (id, body) => mutation(`/api/portal/teacher/grades/${encodeURIComponent(id)}`, 'PATCH', body),
     addHomework: (body) => mutation('/api/portal/teacher/homework', 'POST', body),
+    updateHomeworkStatus: (id, body) => mutation(`/api/portal/teacher/homework/${encodeURIComponent(id)}`, 'PATCH', body),
     markMessageRead: (id) => mutation(`/api/portal/teacher/messages/${encodeURIComponent(id)}/read`, 'PATCH'),
   },
   admin: {

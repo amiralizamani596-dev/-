@@ -1,70 +1,22 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import bcrypt from 'bcryptjs'
-import { fileURLToPath } from 'node:url'
+import { db, DB_FILE } from './db.js'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const DATA_DIR = path.join(__dirname, 'data')
-const USERS_FILE = path.join(DATA_DIR, 'users.json')
 const SALT_ROUNDS = 10
 export const VALID_ROLES = ['student', 'teacher', 'admin']
 
-// Seeded on first run so the demo accounts keep working (password: 1234).
-const DEMO_SEED = [
-  { username: 'student', password: '1234', role: 'student', displayName: 'دانش‌آموز' },
-  { username: 'teacher', password: '1234', role: 'teacher', displayName: 'دبیر' },
-  { username: 'admin', password: '1234', role: 'admin', displayName: 'مدیر' },
-]
-
-/** @type {Array<{ id: string, username: string, usernameKey: string, passwordHash: string, role: string, displayName: string, active: boolean, createdAt: string }> | null} */
-let users = null
-
-function persist() {
-  try {
-    fs.mkdirSync(DATA_DIR, { recursive: true })
-    fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2), 'utf8')
-  } catch (err) {
-    console.error('[users] failed to persist users:', err.message)
-  }
-}
-
-function withDefaults(u) {
+function rowToUser(row) {
+  if (!row) return null
   return {
-    ...u,
-    usernameKey: u.usernameKey || String(u.username || '').toLowerCase(),
-    active: u.active !== false,
+    id: row.id,
+    username: row.username,
+    usernameKey: row.username_key,
+    passwordHash: row.password_hash,
+    role: row.role,
+    displayName: row.display_name,
+    className: row.class_name || '',
+    active: row.active !== 0,
+    createdAt: row.created_at,
   }
-}
-
-function seed() {
-  users = DEMO_SEED.map((u, index) => ({
-    id: `usr-demo-${index + 1}`,
-    username: u.username,
-    usernameKey: u.username.toLowerCase(),
-    passwordHash: bcrypt.hashSync(u.password, SALT_ROUNDS),
-    role: u.role,
-    displayName: u.displayName,
-    active: true,
-    createdAt: new Date().toISOString(),
-  }))
-  persist()
-  return users
-}
-
-function ensureLoaded() {
-  if (users) return users
-  try {
-    const raw = fs.readFileSync(USERS_FILE, 'utf8')
-    const parsed = JSON.parse(raw)
-    if (Array.isArray(parsed) && parsed.length) {
-      // Backfill usernameKey/active for older/edited files.
-      users = parsed.map(withDefaults)
-      return users
-    }
-  } catch {
-    // Missing/invalid file -> seed below.
-  }
-  return seed()
 }
 
 export function normalizeUsername(username) {
@@ -74,12 +26,12 @@ export function normalizeUsername(username) {
 export function findUser(username) {
   const key = normalizeUsername(username)
   if (!key) return null
-  return ensureLoaded().find((u) => u.usernameKey === key) || null
+  return rowToUser(db.prepare('SELECT * FROM users WHERE username_key = ?').get(key))
 }
 
 export function findUserById(id) {
   if (!id) return null
-  return ensureLoaded().find((u) => u.id === id) || null
+  return rowToUser(db.prepare('SELECT * FROM users WHERE id = ?').get(id))
 }
 
 // Used when the username is unknown so bcrypt still runs (no timing leak).
@@ -90,11 +42,10 @@ export async function verifyPassword(user, password) {
 }
 
 export async function registerUser({ username, password, role, displayName, className }) {
-  const list = ensureLoaded()
   const trimmed = String(username || '').trim()
   const key = normalizeUsername(trimmed)
 
-  if (list.some((u) => u.usernameKey === key)) {
+  if (findUser(key)) {
     return { ok: false, reason: 'username_taken' }
   }
   if (!VALID_ROLES.includes(role)) {
@@ -109,13 +60,25 @@ export async function registerUser({ username, password, role, displayName, clas
     passwordHash,
     role,
     displayName: String(displayName || '').trim() || trimmed,
-    className: String(className || '').trim(),
+    className: String(className || '').trim().slice(0, 80),
     active: true,
     createdAt: new Date().toISOString(),
   }
 
-  list.push(user)
-  persist()
+  db.prepare(`
+    INSERT INTO users (id, username, username_key, password_hash, role, display_name, class_name, active, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
+  `).run(
+    user.id,
+    user.username,
+    user.usernameKey,
+    user.passwordHash,
+    user.role,
+    user.displayName,
+    user.className,
+    user.createdAt,
+  )
+
   return { ok: true, user }
 }
 
@@ -123,11 +86,12 @@ export async function registerUser({ username, password, role, displayName, clas
 export const createUser = registerUser
 
 export function listUsers() {
-  return ensureLoaded().map(publicAdminUser)
+  return db.prepare('SELECT * FROM users ORDER BY created_at ASC, rowid ASC').all().map(rowToUser).map(publicAdminUser)
 }
 
 export function countActiveAdmins() {
-  return ensureLoaded().filter((u) => u.role === 'admin' && u.active !== false).length
+  const row = db.prepare("SELECT COUNT(*) AS count FROM users WHERE role = 'admin' AND active = 1").get()
+  return Number(row?.count || 0)
 }
 
 export function updateUser(id, patch = {}) {
@@ -138,37 +102,44 @@ export function updateUser(id, patch = {}) {
     return { ok: false, reason: 'invalid_role' }
   }
 
-  if (typeof patch.displayName === 'string' && patch.displayName.trim()) {
-    target.displayName = patch.displayName.trim()
-  }
-  if (typeof patch.className === 'string') {
-    target.className = patch.className.trim().slice(0, 80)
-  }
-  if (patch.role !== undefined) {
-    target.role = patch.role
-  }
-  if (patch.active !== undefined) {
-    target.active = Boolean(patch.active)
+  const next = {
+    displayName: target.displayName,
+    className: target.className,
+    role: target.role,
+    active: target.active,
   }
 
-  persist()
-  return { ok: true, user: target }
+  if (typeof patch.displayName === 'string' && patch.displayName.trim()) {
+    next.displayName = patch.displayName.trim()
+  }
+  if (typeof patch.className === 'string') {
+    next.className = patch.className.trim().slice(0, 80)
+  }
+  if (patch.role !== undefined) {
+    next.role = patch.role
+  }
+  if (patch.active !== undefined) {
+    next.active = Boolean(patch.active)
+  }
+
+  db.prepare(`
+    UPDATE users SET display_name = ?, class_name = ?, role = ?, active = ? WHERE id = ?
+  `).run(next.displayName, next.className, next.role, next.active ? 1 : 0, target.id)
+
+  return { ok: true, user: { ...target, ...next } }
 }
 
 export async function setUserPassword(id, password) {
   const target = findUserById(id)
   if (!target) return { ok: false, reason: 'not_found' }
-  target.passwordHash = await bcrypt.hash(String(password), SALT_ROUNDS)
-  persist()
-  return { ok: true, user: target }
+  const passwordHash = await bcrypt.hash(String(password), SALT_ROUNDS)
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, target.id)
+  return { ok: true, user: { ...target, passwordHash } }
 }
 
 export function deleteUser(id) {
-  const list = ensureLoaded()
-  const idx = list.findIndex((u) => u.id === id)
-  if (idx < 0) return { ok: false, reason: 'not_found' }
-  list.splice(idx, 1)
-  persist()
+  const result = db.prepare('DELETE FROM users WHERE id = ?').run(id)
+  if (result.changes === 0) return { ok: false, reason: 'not_found' }
   return { ok: true }
 }
 
@@ -189,5 +160,5 @@ export function publicAdminUser(user) {
 }
 
 export function usersFilePath() {
-  return USERS_FILE
+  return DB_FILE
 }

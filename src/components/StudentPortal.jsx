@@ -616,12 +616,22 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   }
 
   const toggleTeacherHomeworkStatus = (id) => {
+    const target = teacherHomework.find((hw) => hw.id === id)
+    if (!target) return
+    const next = target.status === 'active' ? 'review' : target.status === 'review' ? 'closed' : 'active'
+    if (!isMockMode) {
+      void portalApi.teacher.updateHomeworkStatus(id, { status: next }).then((res) => {
+        if (!res.ok) {
+          notify(res.message || 'تغییر وضعیت تکلیف ناموفق بود.')
+          return
+        }
+        setTeacherHomework((items) => items.map((hw) => (hw.id === id ? { ...hw, ...res.item } : hw)))
+        notify('وضعیت تکلیف به‌روزرسانی شد.')
+      })
+      return
+    }
     setTeacherHomework((items) =>
-      items.map((hw) => {
-        if (hw.id !== id) return hw
-        const next = hw.status === 'active' ? 'review' : hw.status === 'review' ? 'closed' : 'active'
-        return { ...hw, status: next }
-      }),
+      items.map((hw) => (hw.id === id ? { ...hw, status: next } : hw)),
     )
     notify('وضعیت تکلیف به‌روزرسانی شد (نمونه).')
   }
