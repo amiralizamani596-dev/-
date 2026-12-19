@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import ThemeToggle from './ThemeToggle'
 
 export default function StaffAccess({ onAdminSelect, onTeacherSelect, onBack }) {
   const adminBtnRef = useRef(null)
@@ -31,9 +32,12 @@ export default function StaffAccess({ onAdminSelect, onTeacherSelect, onBack }) 
               <small>سامانه هوشمند مدیریت مدرسه</small>
             </span>
           </button>
-          <button type="button" className="btn btn-secondary login-back-btn" onClick={onBack}>
-            بازگشت به سایت
-          </button>
+          <div className="login-topbar-actions">
+            <ThemeToggle />
+            <button type="button" className="btn btn-secondary login-back-btn" onClick={onBack}>
+              بازگشت به سایت
+            </button>
+          </div>
         </div>
       </header>
 

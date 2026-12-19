@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import ThemeToggle from './ThemeToggle'
 
 const links = [
   { href: '#features', label: 'امکانات' },
@@ -21,7 +22,7 @@ export default function Navbar({ onStudentLogin, onStaffLogin }) {
   return (
     <header className="site-header">
       <div className="container nav-wrap">
-        <a href="#home" className="brand" onClick={(e) => go(e, '#home')} aria-label="مدرسه‌یار، صفحه اصلی">
+        <a href="#home" className="brand" onClick={(e) => go(e, '#home')} title="مدرسه‌یار، صفحه اصلی">
           <span className="brand-mark" aria-hidden="true">م</span>
           <span className="brand-text">
             <strong>مدرسه‌یار</strong>
@@ -29,18 +30,21 @@ export default function Navbar({ onStudentLogin, onStaffLogin }) {
           </span>
         </a>
 
-        <button
-          type="button"
-          className="menu-btn"
-          aria-expanded={open}
-          aria-controls="site-nav"
-          aria-label={open ? 'بستن منو' : 'باز کردن منو'}
-          onClick={() => setOpen((v) => !v)}
-        >
-          <span />
-          <span />
-          <span />
-        </button>
+        <div className="nav-tools">
+          <ThemeToggle />
+          <button
+            type="button"
+            className="menu-btn"
+            aria-expanded={open}
+            aria-controls="site-nav"
+            aria-label={open ? 'بستن منو' : 'باز کردن منو'}
+            onClick={() => setOpen((v) => !v)}
+          >
+            <span />
+            <span />
+            <span />
+          </button>
+        </div>
 
         <nav id="site-nav" className={`site-nav ${open ? 'open' : ''}`} aria-label="ناوبری اصلی">
           <div className="site-nav-links">

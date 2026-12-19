@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { signIn, signUp } from '../services/session'
 import { isMockMode } from '../config/app'
+import ThemeToggle from './ThemeToggle'
 
 export default function LoginPage({
   onSuccess,
@@ -100,9 +101,12 @@ export default function LoginPage({
               <small>سامانه هوشمند مدیریت مدرسه</small>
             </span>
           </button>
-          <button type="button" className="btn btn-secondary login-back-btn" onClick={onBack}>
-            {backLabel}
-          </button>
+          <div className="login-topbar-actions">
+            <ThemeToggle />
+            <button type="button" className="btn btn-secondary login-back-btn" onClick={onBack}>
+              {backLabel}
+            </button>
+          </div>
         </div>
       </header>
 

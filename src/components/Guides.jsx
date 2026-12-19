@@ -75,7 +75,6 @@ export default function Guides() {
                 className="guide-link guide-btn"
                 onClick={() => setActive(g)}
                 title={`نمایش مراحل راهنمای ${g.tag}`}
-                aria-label={`نمایش راهنمای ${g.title}`}
               >
                 مشاهده راهنمای گام‌به‌گام ←
               </button>

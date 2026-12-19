@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { isMockMode } from '../config/app'
 import { getPortalBootstrap, portalApi } from '../services/portal'
+import ThemeToggle from './ThemeToggle'
 
 const studentCards = [
   { title: 'برنامه هفتگی', desc: 'مشاهده کلاس‌ها، ساعات برگزاری و معلمان هر درس.', meta: '۴ کلاس امروز' },
@@ -1072,6 +1073,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
           </button>
           <div className="portal-header-actions">
             <span className="eyebrow" style={{ margin: 0 }}>{panelEyebrow}</span>
+            <ThemeToggle />
             <button type="button" className="btn btn-secondary" onClick={onBack} title="خروج از حساب و بازگشت به صفحه اصلی سایت" aria-label="خروج از حساب و بازگشت به سایت">خروج از حساب</button>
           </div>
         </div>

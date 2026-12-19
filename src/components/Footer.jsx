@@ -31,20 +31,20 @@ export default function Footer() {
 
         <div className="footer-cols">
           <div className="footer-col">
-            <h4>بخش‌ها</h4>
+            <h3>بخش‌ها</h3>
             <a href="#features" onClick={(e) => go(e, 'features')}>امکانات</a>
             <a href="#roles" onClick={(e) => go(e, 'roles')}>نقش‌ها</a>
             <a href="#steps" onClick={(e) => go(e, 'steps')}>راه‌اندازی</a>
             <a href="#security" onClick={(e) => go(e, 'security')}>امنیت</a>
           </div>
           <div className="footer-col">
-            <h4>دسترسی</h4>
+            <h3>دسترسی</h3>
             <a href="#faq" onClick={(e) => go(e, 'faq')}>پرسش‌های پرتکرار</a>
             <a href="#guides" onClick={(e) => go(e, 'guides')}>راهنما</a>
             <a href="#home" onClick={(e) => go(e, 'home')} title="اسکرول به ابتدای صفحه">بازگشت به بالا</a>
           </div>
           <div className="footer-col">
-            <h4>تماس</h4>
+            <h3>تماس</h3>
             <a href="tel:09399080218">۰۹۳۹۹۰۸۰۲۱۸</a>
             <a href="mailto:amiralizamani596@gmail.com">amiralizamani596@gmail.com</a>
             <span className="muted">شنبه تا چهارشنبه، ۹ تا ۱۷</span>

@@ -5,8 +5,22 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="مدرسه‌یار؛ سامانه مدیریت مدرسه و اطلاع‌رسانی به اولیا. حضور و غیاب، نمرات، کارنامه، برنامه کلاسی، آزمون آنلاین و ارتباط با خانواده در یک بستر یکپارچه." />
-    <meta name="theme-color" content="#4f46e5" />
+    <meta name="theme-color" content="#0f766e" />
     <title>مدرسه‌یار | سامانه هوشمند مدیریت مدرسه</title>
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('madreseyar.theme');
+          var theme = saved === 'light' || saved === 'dark'
+            ? saved
+            : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', theme === 'dark' ? '#081414' : '#0f766e');
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
