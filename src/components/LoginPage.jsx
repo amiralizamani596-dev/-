@@ -3,6 +3,14 @@ import { signIn, signUp } from '../services/session'
 import { isMockMode } from '../config/app'
 import ThemeToggle from './ThemeToggle'
 
+function getPasswordStrength(password) {
+  if (!password) return { score: 0, label: '' }
+  let score = 1
+  if (password.length >= 8) score += 1
+  if ((/[A-Za-z]/.test(password) && /\d/.test(password)) || /[^A-Za-z0-9]/.test(password)) score += 1
+  return { score, label: score === 1 ? 'ضعیف' : score === 2 ? 'متوسط' : 'قوی' }
+}
+
 export default function LoginPage({
   onSuccess,
   onBack,
@@ -33,36 +41,77 @@ export default function LoginPage({
   const [showPassword, setShowPassword] = useState(false)
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [touched, setTouched] = useState({})
+  const [fieldErrors, setFieldErrors] = useState({})
 
   const isSignup = mode === 'signup'
   const canSignup = !isMockMode
+  const passwordStrength = getPasswordStrength(password)
+
+  const validateField = (name, value, signup = isSignup) => {
+    if (name === 'username') {
+      const u = typeof value === 'string' ? value.trim() : ''
+      if (!u) return 'نام کاربری را وارد کنید.'
+      if (signup && u.length < 3) return 'نام کاربری باید حداقل ۳ نویسه باشد.'
+      if (signup && /\s/.test(u)) return 'نام کاربری نباید فاصله داشته باشد.'
+      return ''
+    }
+    if (name === 'password') {
+      const p = typeof value === 'string' ? value : ''
+      if (!p) return 'رمز عبور را وارد کنید.'
+      if (signup && p.length < 4) return 'رمز عبور باید حداقل ۴ نویسه باشد.'
+      return ''
+    }
+    return ''
+  }
 
   const switchMode = (next) => {
     if (next === mode) return
     setMode(next)
     setError('')
     setPassword('')
+    setTouched({})
+    setFieldErrors({})
+    setShowPassword(false)
+  }
+
+  const handleChange = (name, value) => {
+    if (name === 'username') setUsername(value)
+    else setPassword(value)
+    if (error) setError('')
+    if (touched[name]) {
+      setFieldErrors((prev) => ({ ...prev, [name]: validateField(name, value) }))
+    } else if (fieldErrors[name] && !validateField(name, value)) {
+      setFieldErrors((prev) => ({ ...prev, [name]: '' }))
+    }
+  }
+
+  const handleBlur = (name) => {
+    setTouched((prev) => ({ ...prev, [name]: true }))
+    const value = name === 'username' ? username : password
+    setFieldErrors((prev) => ({ ...prev, [name]: validateField(name, value) }))
   }
 
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
 
+    const errors = {
+      username: validateField('username', username),
+      password: validateField('password', password),
+    }
+    setTouched({ username: true, password: true })
+    setFieldErrors(errors)
+
+    if (errors.username || errors.password) {
+      const form = e.currentTarget
+      if (errors.username) form.elements.namedItem('username')?.focus()
+      else if (errors.password) form.elements.namedItem('password')?.focus()
+      return
+    }
+
     const u = username.trim()
     const p = password
-
-    if (!u || !p) {
-      setError('لطفاً نام کاربری و رمز عبور را وارد کنید.')
-      return
-    }
-    if (isSignup && u.length < 3) {
-      setError('نام کاربری باید حداقل ۳ نویسه باشد.')
-      return
-    }
-    if (isSignup && p.length < 4) {
-      setError('رمز عبور باید حداقل ۴ نویسه باشد.')
-      return
-    }
 
     setSubmitting(true)
     try {
@@ -74,8 +123,19 @@ export default function LoginPage({
         onSuccess?.(result)
       } else if (result?.reason === 'invalid_credentials') {
         setError('نام کاربری یا رمز عبور نادرست است.')
+      } else if (result?.reason === 'account_disabled') {
+        setError(result.message || 'حساب کاربری شما غیرفعال شده است. با مدیر مدرسه تماس بگیرید.')
       } else if (result?.reason === 'username_taken') {
         setError('این نام کاربری قبلاً ثبت شده است. نام دیگری انتخاب کنید.')
+      } else if (result?.reason === 'username_too_short') {
+        setFieldErrors((prev) => ({ ...prev, username: 'نام کاربری باید حداقل ۳ نویسه باشد.' }))
+        setError(result.message || 'نام کاربری باید حداقل ۳ نویسه باشد.')
+      } else if (result?.reason === 'password_too_short') {
+        setFieldErrors((prev) => ({ ...prev, password: 'رمز عبور باید حداقل ۴ نویسه باشد.' }))
+        setError(result.message || 'رمز عبور باید حداقل ۴ نویسه باشد.')
+      } else if (result?.reason === 'invalid_username') {
+        setFieldErrors((prev) => ({ ...prev, username: 'نام کاربری نباید فاصله داشته باشد.' }))
+        setError(result.message || 'نام کاربری نباید فاصله داشته باشد.')
       } else if (result?.message) {
         setError(result.message)
       } else {
@@ -119,7 +179,7 @@ export default function LoginPage({
               <p>{description}</p>
             </div>
 
-            <form className="login-form" onSubmit={handleSubmit} noValidate>
+            <form className="login-form" onSubmit={handleSubmit} noValidate aria-busy={submitting ? 'true' : undefined}>
               {canSignup && (
                 <div className="login-tabs" role="tablist" aria-label="ورود یا ثبت‌نام">
                   <button
@@ -167,10 +227,15 @@ export default function LoginPage({
                   inputMode="text"
                   placeholder="نام کاربری خود را وارد کنید"
                   value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  onChange={(e) => handleChange('username', e.target.value)}
+                  onBlur={() => handleBlur('username')}
                   autoFocus
-                  aria-invalid={error ? 'true' : 'false'}
+                  aria-invalid={fieldErrors.username ? 'true' : 'false'}
+                  aria-describedby={fieldErrors.username ? 'login-username-error' : undefined}
                 />
+                {fieldErrors.username && (
+                  <small id="login-username-error" className="login-field-error">{fieldErrors.username}</small>
+                )}
               </label>
 
               <label className="login-field">
@@ -182,8 +247,10 @@ export default function LoginPage({
                     autoComplete={isSignup ? 'new-password' : 'current-password'}
                     placeholder={isSignup ? 'یک رمز عبور بسازید (حداقل ۴ نویسه)' : 'رمز عبور خود را وارد کنید'}
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    aria-invalid={error ? 'true' : 'false'}
+                    onChange={(e) => handleChange('password', e.target.value)}
+                    onBlur={() => handleBlur('password')}
+                    aria-invalid={fieldErrors.password ? 'true' : 'false'}
+                    aria-describedby={fieldErrors.password ? 'login-password-error' : undefined}
                   />
                   <button
                     type="button"
@@ -195,6 +262,19 @@ export default function LoginPage({
                     {showPassword ? 'پنهان' : 'نمایش'}
                   </button>
                 </div>
+                {fieldErrors.password && (
+                  <small id="login-password-error" className="login-field-error">{fieldErrors.password}</small>
+                )}
+                {isSignup && (
+                  <div className="login-strength">
+                    <div className="login-strength-bars" aria-hidden="true">
+                      {[1, 2, 3].map((n) => (
+                        <span key={n} className={n <= passwordStrength.score ? `is-on s${passwordStrength.score}` : ''} />
+                      ))}
+                    </div>
+                    <small>{password ? `قدرت رمز: ${passwordStrength.label}` : 'رمز قوی‌تر امنیت حساب را بیشتر می‌کند.'}</small>
+                  </div>
+                )}
               </label>
 
               {error && (
@@ -203,8 +283,20 @@ export default function LoginPage({
                 </div>
               )}
 
-              <button type="submit" className="btn btn-primary login-submit" disabled={submitting}>
-                {submitting ? 'در حال بررسی...' : isSignup ? 'ساخت حساب' : submitLabel}
+              <button
+                type="submit"
+                className="btn btn-primary login-submit"
+                disabled={submitting}
+                aria-busy={submitting ? 'true' : undefined}
+              >
+                {submitting ? (
+                  <>
+                    <span className="spinner" aria-hidden="true" />
+                    {isSignup ? 'در حال ساخت حساب...' : 'در حال بررسی...'}
+                  </>
+                ) : (
+                  isSignup ? 'ساخت حساب' : submitLabel
+                )}
               </button>
             </form>
 

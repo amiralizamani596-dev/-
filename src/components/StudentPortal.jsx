@@ -18,7 +18,7 @@ const adminCards = [
   { title: 'گزارش‌گیری عملکرد', desc: 'تهیه گزارش‌های تحصیلی، حضور و وضعیت کلی مدرسه.', meta: '۱۲ گزارش آماده' },
   { title: 'ارسال اعلان', desc: 'اطلاع‌رسانی سریع به دانش‌آموزان و گروه‌های مختلف.', meta: 'ارسال گروهی' },
   { title: 'کنترل نمرات', desc: 'بازبینی و تأیید نمره‌های ثبت‌شده توسط معلمان.', meta: '۸ مورد در انتظار' },
-  { title: 'تنظیمات سامانه', desc: 'مدیریت دسترسی‌ها، نقش‌ها و پیکربندی وبسایت مدرسه.', meta: 'دسترسی کامل' },
+  { title: 'مدیریت کاربران', desc: 'ساخت حساب، تعیین نقش، بازنشانی رمز و کنترل وضعیت کاربران.', meta: '۳ نقش کاربری' },
 ]
 
 const teacherCards = [
@@ -113,6 +113,55 @@ const adminReportsSeed = [
   { id: 'rp-3', title: 'گزارش فعالیت دبیران', type: 'فعالیت آموزشی', period: 'آبان ۱۴۰۵', status: 'in-progress', summary: 'در حال جمع‌آوری اطلاعات ثبت تکالیف، نمرات و بازخورد کلاس‌ها.' },
 ]
 
+const adminUsersSeed = [
+  { id: 'usr-demo-3', username: 'admin', displayName: 'مدیر مدرسه', role: 'admin', active: true, createdAt: '۱۴۰۵/۰۸/۰۱' },
+  { id: 'usr-demo-2', username: 'teacher', displayName: 'دبیر نمونه', role: 'teacher', active: true, createdAt: '۱۴۰۵/۰۸/۰۱' },
+  { id: 'usr-demo-1', username: 'student', displayName: 'دانش‌آموز نمونه', role: 'student', active: true, createdAt: '۱۴۰۵/۰۸/۰۱' },
+  { id: 'usr-demo-4', username: 'sara.k', displayName: 'سارا کریمی', role: 'student', active: true, createdAt: '۱۴۰۵/۰۸/۱۲' },
+  { id: 'usr-demo-5', username: 'm.moradi', displayName: 'محمد مرادی', role: 'teacher', active: false, createdAt: '۱۴۰۵/۰۸/۱۴' },
+]
+
+const DRAFT_PREFIX = 'madreseyar.draft.'
+
+function readDraft(key) {
+  try {
+    const raw = window.localStorage.getItem(`${DRAFT_PREFIX}${key}`)
+    if (!raw) return null
+    const parsed = JSON.parse(raw)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function writeDraft(key, values) {
+  try {
+    if (!values) window.localStorage.removeItem(`${DRAFT_PREFIX}${key}`)
+    else window.localStorage.setItem(`${DRAFT_PREFIX}${key}`, JSON.stringify(values))
+  } catch {
+    // ignore storage errors (private mode / quota)
+  }
+}
+
+function clearDraft(key) {
+  try {
+    window.localStorage.removeItem(`${DRAFT_PREFIX}${key}`)
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function formatUserDate(value) {
+  if (!value) return '—'
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return String(value)
+  try {
+    return new Intl.DateTimeFormat('fa-IR', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(d)
+  } catch {
+    return String(value)
+  }
+}
+
 const scheduleModal = {
   title: 'برنامه کلاسی هفتگی',
   desc: 'برنامه کلاس‌های هفتگی به شرح زیر است:',
@@ -139,6 +188,7 @@ const quickActions = {
     { title: 'مدیریت کلاس‌ها', desc: 'مدیریت کلاس‌ها و برنامه‌ریزی.', targetSection: 'admin-classes', done: 'بخش کلاس‌ها باز شد.' },
     { title: 'اعلان‌ها و اطلاع‌رسانی', desc: 'ایجاد و ارسال اعلان‌های مدرسه.', targetSection: 'admin-announcements', done: 'بخش اعلان‌ها باز شد.' },
     { title: 'گزارش‌های عملکرد', desc: 'مشاهده گزارش‌های مدیریتی و آموزشی.', targetSection: 'admin-reports', done: 'بخش گزارش‌ها باز شد.' },
+    { title: 'مدیریت کاربران', desc: 'ساخت و مدیریت حساب‌های کاربران مدرسه.', targetSection: 'admin-users', done: 'بخش کاربران باز شد.' },
   ],
 }
 
@@ -276,6 +326,11 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   const [inputValue, setInputValue] = useState('')
   const [formValues, setFormValues] = useState({})
   const [modalError, setModalError] = useState('')
+  const [modalTouched, setModalTouched] = useState({})
+  const [modalFieldErrors, setModalFieldErrors] = useState({})
+  const [modalSubmitting, setModalSubmitting] = useState(false)
+  const [modalDraftAvailable, setModalDraftAvailable] = useState(false)
+  const [modalDraftRestored, setModalDraftRestored] = useState(false)
   const [activeSection, setActiveSection] = useState('dashboard')
   const [studentHomework, setStudentHomework] = useState(studentHomeworkSeed)
   const [studentGrades, setStudentGrades] = useState(studentGradesSeed)
@@ -288,6 +343,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   const [adminClasses, setAdminClasses] = useState(adminClassesSeed)
   const [adminAnnouncements, setAdminAnnouncements] = useState(adminAnnouncementsSeed)
   const [adminReports, setAdminReports] = useState(adminReportsSeed)
+  const [adminUsers, setAdminUsers] = useState(adminUsersSeed)
   const [studentHomeworkQuery, setStudentHomeworkQuery] = useState('')
   const [studentHomeworkFilter, setStudentHomeworkFilter] = useState('all')
   const [studentMessagesQuery, setStudentMessagesQuery] = useState('')
@@ -303,12 +359,16 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   const [adminAnnouncementsFilter, setAdminAnnouncementsFilter] = useState('all')
   const [adminReportsQuery, setAdminReportsQuery] = useState('')
   const [adminReportsFilter, setAdminReportsFilter] = useState('all')
+  const [adminUsersQuery, setAdminUsersQuery] = useState('')
+  const [adminUsersRoleFilter, setAdminUsersRoleFilter] = useState('all')
+  const [adminUsersStatusFilter, setAdminUsersStatusFilter] = useState('all')
   const [portalLoading, setPortalLoading] = useState(!isMockMode)
   const [portalApiError, setPortalApiError] = useState('')
   const [portalApiReason, setPortalApiReason] = useState('')
   const [portalReloadKey, setPortalReloadKey] = useState(0)
   const toastTimer = useRef(null)
   const modalRef = useRef(null)
+  const modalSubmittingRef = useRef(false)
   const lastFocusRef = useRef(null)
   const panelRef = useRef(null)
   const didMountSectionRef = useRef(false)
@@ -352,6 +412,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       return [
         { id: 'dashboard', label: 'داشبورد' },
         { id: 'admin-students', label: 'دانش‌آموزان' },
+        { id: 'admin-users', label: 'کاربران' },
         { id: 'admin-classes', label: 'کلاس‌ها' },
         { id: 'admin-announcements', label: 'اعلان‌ها' },
         { id: 'admin-reports', label: 'گزارش‌ها' },
@@ -532,6 +593,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       title: 'افزودن تکلیف/محتوا',
       desc: 'اطلاعات تکلیف یا محتوای آموزشی جدید را وارد کنید.',
       action: 'افزودن',
+      draftKey: 'teacher-homework-new',
       done: 'تکلیف/محتوای جدید با موفقیت اضافه شد.',
       fields: [
         { name: 'title', label: 'عنوان تکلیف/محتوا', placeholder: 'مثلاً تمرین‌های فصل ۴', required: true },
@@ -633,6 +695,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       title: 'ثبت دانش‌آموز جدید',
       desc: 'اطلاعات دانش‌آموز جدید را وارد کنید.',
       action: 'ثبت دانش‌آموز',
+      draftKey: 'admin-student-new',
       done: 'دانش‌آموز جدید با موفقیت ثبت شد.',
       fields: [
         { name: 'name', label: 'نام و نام خانوادگی', placeholder: 'مثلاً علی رضایی', required: true },
@@ -681,6 +744,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       title: 'افزودن کلاس جدید',
       desc: 'اطلاعات کلاس جدید را وارد کنید.',
       action: 'ایجاد کلاس',
+      draftKey: 'admin-class-new',
       done: 'کلاس جدید با موفقیت ایجاد شد.',
       fields: [
         { name: 'name', label: 'نام کلاس', placeholder: 'مثلاً هشتم شایستگی', required: true },
@@ -729,6 +793,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       title: 'ایجاد اعلان جدید',
       desc: 'اعلان جدید را به‌صورت پیش‌نویس ایجاد کنید.',
       action: 'ذخیره پیش‌نویس',
+      draftKey: 'admin-announcement-new',
       done: 'اعلان جدید به‌صورت پیش‌نویس ذخیره شد.',
       fields: [
         { name: 'title', label: 'عنوان اعلان', placeholder: 'مثلاً برگزاری جلسه اولیا', required: true },
@@ -783,6 +848,232 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       desc: `نوع: ${report.type}\nبازه: ${report.period}\nوضعیت: ${adminReportStatusLabel[report.status]}\n\n${report.summary}`,
       action: 'بستن',
       done: 'جزئیات گزارش نمایش داده شد.',
+    })
+  }
+
+  const adminUserRoleLabel = {
+    admin: 'مدیر',
+    teacher: 'دبیر',
+    student: 'دانش‌آموز',
+  }
+
+  const adminUserRoleOptions = [
+    { value: 'student', label: 'دانش‌آموز' },
+    { value: 'teacher', label: 'دبیر' },
+    { value: 'admin', label: 'مدیر' },
+  ]
+
+  const addAdminUser = () => {
+    openModal({
+      title: 'ساخت کاربر جدید',
+      desc: 'اطلاعات حساب کاربری جدید را وارد کنید. کاربر می‌تواند با همین نام کاربری و رمز عبور وارد شود.',
+      action: 'ساخت حساب',
+      done: 'حساب کاربری جدید ساخته شد.',
+      draftKey: 'admin-user-new',
+      fields: [
+        {
+          name: 'displayName',
+          label: 'نام نمایشی',
+          placeholder: 'مثلاً علی رضایی',
+          required: true,
+          validate: (value) => (value.trim().length < 2 ? 'نام نمایشی باید حداقل ۲ نویسه باشد.' : ''),
+        },
+        {
+          name: 'username',
+          label: 'نام کاربری',
+          placeholder: 'مثلاً ali.rezaei',
+          required: true,
+          hint: 'حداقل ۳ نویسه و بدون فاصله؛ برای ورود به سامانه استفاده می‌شود.',
+          validate: (value) => {
+            const t = value.trim()
+            if (t.length < 3) return 'نام کاربری باید حداقل ۳ نویسه باشد.'
+            if (/\s/.test(t)) return 'نام کاربری نباید فاصله داشته باشد.'
+            return ''
+          },
+        },
+        {
+          name: 'password',
+          label: 'رمز عبور',
+          type: 'password',
+          placeholder: 'حداقل ۴ نویسه',
+          required: true,
+          hint: 'رمز عبور به‌صورت امن (هش bcrypt) ذخیره می‌شود و در پیش‌نویس نگه داشته نمی‌شود.',
+          validate: (value) => (value.length < 4 ? 'رمز عبور باید حداقل ۴ نویسه باشد.' : ''),
+        },
+        {
+          name: 'role',
+          label: 'نقش کاربر',
+          type: 'select',
+          required: true,
+          initialValue: 'student',
+          options: adminUserRoleOptions,
+        },
+        {
+          name: 'className',
+          label: 'کلاس (اختیاری)',
+          type: 'select',
+          required: false,
+          initialValue: '',
+          options: [{ value: '', label: 'بدون کلاس' }, ...adminClasses.map((c) => ({ value: c.name, label: `${c.name}${c.teacher ? ` — ${c.teacher}` : ''}` }))],
+        },
+      ],
+      onConfirm: async (values) => {
+        if (!isMockMode) {
+          const res = await portalApi.admin.createUser(values)
+          if (!res.ok) return { ok: false, message: res.message }
+          setAdminUsers((items) => [res.item, ...items])
+          return
+        }
+        const username = values.username.trim()
+        if (adminUsers.some((u) => u.username.toLowerCase() === username.toLowerCase())) {
+          return { ok: false, message: 'این نام کاربری قبلاً ثبت شده است.' }
+        }
+        setAdminUsers((items) => [
+          {
+            id: `usr-${Date.now()}`,
+            username,
+            displayName: values.displayName.trim(),
+            role: values.role,
+            className: values.className || '',
+            active: true,
+            createdAt: 'امروز',
+          },
+          ...items,
+        ])
+      },
+    })
+  }
+
+  const editAdminUser = (user) => {
+    openModal({
+      title: 'ویرایش کاربر',
+      desc: `اطلاعات حساب «${user.displayName}» (${user.username}) را ویرایش کنید.`,
+      action: 'ذخیره تغییرات',
+      done: 'اطلاعات کاربر به‌روزرسانی شد.',
+      fields: [
+        {
+          name: 'displayName',
+          label: 'نام نمایشی',
+          placeholder: 'نام نمایشی کاربر',
+          required: true,
+          initialValue: user.displayName,
+          validate: (value) => (value.trim().length < 2 ? 'نام نمایشی باید حداقل ۲ نویسه باشد.' : ''),
+        },
+        {
+          name: 'role',
+          label: 'نقش کاربر',
+          type: 'select',
+          required: true,
+          initialValue: user.role,
+          options: adminUserRoleOptions,
+        },
+        {
+          name: 'className',
+          label: 'کلاس (اختیاری)',
+          type: 'select',
+          required: false,
+          initialValue: user.className || '',
+          options: [
+            { value: '', label: 'بدون کلاس' },
+            ...adminClasses.map((c) => ({ value: c.name, label: `${c.name}${c.teacher ? ` — ${c.teacher}` : ''}` })),
+            ...(user.className && !adminClasses.some((c) => c.name === user.className)
+              ? [{ value: user.className, label: user.className }]
+              : []),
+          ],
+        },
+      ],
+      onConfirm: async (values) => {
+        if (!isMockMode) {
+          const res = await portalApi.admin.updateUser(user.id, values)
+          if (!res.ok) return { ok: false, message: res.message }
+          setAdminUsers((items) => items.map((u) => (u.id === user.id ? { ...u, ...res.item } : u)))
+          return
+        }
+        if (user.username === 'admin' && values.role !== 'admin') {
+          return { ok: false, message: 'نقش حساب مدیر اصلی قابل تغییر نیست.' }
+        }
+        setAdminUsers((items) =>
+          items.map((u) =>
+            u.id === user.id
+              ? { ...u, displayName: values.displayName, role: values.role, className: values.className || '' }
+              : u,
+          ),
+        )
+      },
+    })
+  }
+
+  const resetAdminUserPassword = (user) => {
+    openModal({
+      title: 'بازنشانی رمز عبور',
+      desc: `رمز عبور جدید برای «${user.displayName}» (${user.username}) تعیین کنید.`,
+      action: 'تغییر رمز عبور',
+      done: 'رمز عبور کاربر با موفقیت تغییر کرد.',
+      fields: [
+        {
+          name: 'password',
+          label: 'رمز عبور جدید',
+          type: 'password',
+          placeholder: 'حداقل ۴ نویسه',
+          required: true,
+          hint: 'کاربر با رمز جدید وارد می‌شود و نشست‌های قبلی او بسته می‌شوند.',
+          validate: (value) => (value.length < 4 ? 'رمز عبور باید حداقل ۴ نویسه باشد.' : ''),
+        },
+      ],
+      onConfirm: async (values) => {
+        if (!isMockMode) {
+          const res = await portalApi.admin.resetUserPassword(user.id, { password: values.password })
+          if (!res.ok) return { ok: false, message: res.message }
+        }
+      },
+    })
+  }
+
+  const toggleAdminUserActive = (user) => {
+    const nextActive = user.active === false
+    openModal({
+      title: nextActive ? 'فعال‌سازی کاربر' : 'غیرفعال‌سازی کاربر',
+      desc: nextActive
+        ? `آیا می‌خواهید حساب «${user.displayName}» دوباره فعال شود؟`
+        : `آیا می‌خواهید حساب «${user.displayName}» غیرفعال شود؟ کاربر دیگر نمی‌تواند وارد شود و نشست‌های فعالش بسته می‌شوند.`,
+      action: nextActive ? 'فعال‌سازی' : 'غیرفعال‌سازی',
+      cancelAction: 'انصراف',
+      done: nextActive ? 'حساب کاربر فعال شد.' : 'حساب کاربر غیرفعال شد.',
+      onConfirm: async () => {
+        if (!isMockMode) {
+          const res = await portalApi.admin.updateUser(user.id, { active: nextActive })
+          if (!res.ok) return { ok: false, message: res.message }
+          setAdminUsers((items) => items.map((u) => (u.id === user.id ? { ...u, ...res.item } : u)))
+          return
+        }
+        if (!nextActive && user.username === 'admin') {
+          return { ok: false, message: 'حساب مدیر اصلی را نمی‌توان غیرفعال کرد.' }
+        }
+        setAdminUsers((items) => items.map((u) => (u.id === user.id ? { ...u, active: nextActive } : u)))
+      },
+    })
+  }
+
+  const deleteAdminUser = (user) => {
+    openModal({
+      title: 'حذف کاربر',
+      desc: `آیا از حذف حساب «${user.displayName}» (${user.username}) مطمئن هستید؟ این کار قابل بازگشت نیست.`,
+      action: 'حذف حساب',
+      cancelAction: 'انصراف',
+      danger: true,
+      done: 'کاربر حذف شد.',
+      onConfirm: async () => {
+        if (!isMockMode) {
+          const res = await portalApi.admin.deleteUser(user.id)
+          if (!res.ok) return { ok: false, message: res.message }
+          setAdminUsers((items) => items.filter((u) => u.id !== user.id))
+          return
+        }
+        if (user.username === 'admin') {
+          return { ok: false, message: 'حساب مدیر اصلی قابل حذف نیست.' }
+        }
+        setAdminUsers((items) => items.filter((u) => u.id !== user.id))
+      },
     })
   }
 
@@ -852,6 +1143,19 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     return matchQ && matchStatus
   })
 
+  const filteredAdminUsers = adminUsers.filter((u) => {
+    const q = normalizeText(adminUsersQuery)
+    const matchQ = !q || normalizeText(`${u.displayName} ${u.username}`).includes(q)
+    const matchRole = adminUsersRoleFilter === 'all' || u.role === adminUsersRoleFilter
+    const matchStatus =
+      adminUsersStatusFilter === 'all' ||
+      (adminUsersStatusFilter === 'active' && u.active !== false) ||
+      (adminUsersStatusFilter === 'inactive' && u.active === false)
+    return matchQ && matchRole && matchStatus
+  })
+
+  const adminActiveUsersCount = adminUsers.filter((u) => u.active !== false).length
+
   const profileInfo = role === 'admin'
     ? { name: 'مدیر مدرسه (نمونه)', roleLabel: 'مدیر', id: 'ADM-1024', contact: 'admin@school.local', org: 'دبیرستان نمونه' }
     : role === 'teacher'
@@ -875,27 +1179,138 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     return []
   }
 
+  const normalizeFieldValue = (f, raw) => {
+    if (typeof raw !== 'string') return raw ?? ''
+    return f?.type === 'password' || f?.name === 'password' ? raw : raw.trim()
+  }
+
+  const validateModalField = (f, value, allValues) => {
+    const v = typeof value === 'string' ? value : value == null ? '' : String(value)
+    const isPassword = f?.type === 'password' || f?.name === 'password'
+    const isEmpty = isPassword ? v.length === 0 : v.trim() === ''
+    if (f.required !== false && isEmpty) return `لطفاً «${f.label}» را وارد کنید.`
+    if (typeof f.validate === 'function') {
+      const err = f.validate(v, allValues)
+      if (err) return err
+    }
+    return ''
+  }
+
   const openModal = (item) => {
     const fields = getModalFields(item)
     const initial = {}
     fields.forEach((f) => { initial[f.name] = f.initialValue ?? '' })
+
+    let restored = false
+    if (item.draftKey) {
+      const draft = readDraft(item.draftKey)
+      if (draft) {
+        fields.forEach((f) => {
+          if (f.type === 'password' || f.name === 'password') return
+          const saved = draft[f.name]
+          if (typeof saved !== 'string' || saved === '') return
+          if (f.type === 'select' && Array.isArray(f.options) && !f.options.some((o) => String(o.value) === saved)) return
+          initial[f.name] = saved
+          restored = true
+        })
+      }
+    }
+
     lastFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    modalSubmittingRef.current = false
     setModal(item)
     setInputValue('')
     setFormValues(initial)
     setModalError('')
+    setModalTouched({})
+    setModalFieldErrors({})
+    setModalSubmitting(false)
+    setModalDraftAvailable(restored)
+    setModalDraftRestored(restored)
   }
-  const closeModal = () => {
+
+  const closeModal = (force = false) => {
+    if (modalSubmittingRef.current && !force) return
+    modalSubmittingRef.current = false
     setModal(null)
     setInputValue('')
     setFormValues({})
     setModalError('')
+    setModalTouched({})
+    setModalFieldErrors({})
+    setModalSubmitting(false)
+    setModalDraftAvailable(false)
+    setModalDraftRestored(false)
     window.setTimeout(() => {
       lastFocusRef.current?.focus?.()
     }, 0)
   }
-  const confirmModal = async () => {
+
+  const updateModalField = (f, value) => {
     if (!modal) return
+    const fields = getModalFields(modal)
+    const nextValues = { ...formValues, [f.name]: value }
+    setFormValues(nextValues)
+    if (modalError) setModalError('')
+
+    if (modalTouched[f.name] || value !== '') {
+      const rawValues = {}
+      for (const mf of fields) {
+        rawValues[mf.name] = normalizeFieldValue(mf, mf.name === f.name ? value : nextValues[mf.name])
+      }
+      const err = validateModalField(f, rawValues[f.name], rawValues)
+      setModalFieldErrors((prev) => ({ ...prev, [f.name]: err }))
+    }
+
+    if (modal.draftKey) {
+      const draft = {}
+      let hasContent = false
+      let onlyDefaults = true
+      for (const mf of fields) {
+        if (mf.name === 'password' || mf.type === 'password') continue
+        const val = String(nextValues[mf.name] ?? '')
+        draft[mf.name] = val
+        if (val.trim() !== '') hasContent = true
+        if (val !== String(mf.initialValue ?? '')) onlyDefaults = false
+      }
+      const shouldSave = hasContent && !onlyDefaults
+      writeDraft(modal.draftKey, shouldSave ? draft : null)
+      setModalDraftAvailable(shouldSave)
+      setModalDraftRestored(false)
+    }
+  }
+
+  const touchModalField = (f) => {
+    if (!modal) return
+    const fields = getModalFields(modal)
+    setModalTouched((prev) => ({ ...prev, [f.name]: true }))
+    const rawValues = {}
+    for (const mf of fields) {
+      rawValues[mf.name] = normalizeFieldValue(
+        mf,
+        mf.name === f.name ? (formValues[f.name] ?? '') : formValues[mf.name],
+      )
+    }
+    const err = validateModalField(f, rawValues[f.name], rawValues)
+    setModalFieldErrors((prev) => ({ ...prev, [f.name]: err }))
+  }
+
+  const clearModalDraft = () => {
+    if (!modal?.draftKey) return
+    const fields = getModalFields(modal)
+    const reset = {}
+    fields.forEach((f) => { reset[f.name] = f.initialValue ?? '' })
+    clearDraft(modal.draftKey)
+    setFormValues(reset)
+    setModalTouched({})
+    setModalFieldErrors({})
+    setModalError('')
+    setModalDraftAvailable(false)
+    setModalDraftRestored(false)
+  }
+
+  const confirmModal = async () => {
+    if (!modal || modalSubmittingRef.current) return
     const fields = getModalFields(modal)
     let valuesForConfirm = null
 
@@ -903,22 +1318,23 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       const currentValues = {}
       for (const f of fields) {
         const raw = fields.length === 1 && f.name === '__single' ? inputValue : formValues[f.name]
-        currentValues[f.name] = typeof raw === 'string' ? raw.trim() : raw
+        currentValues[f.name] = normalizeFieldValue(f, raw)
       }
 
+      const errors = {}
       for (const f of fields) {
-        const value = currentValues[f.name]
-        if (f.required !== false && (value === '' || value == null)) {
-          setModalError(`لطفاً «${f.label}» را وارد کنید.`)
-          return
-        }
-        if (typeof f.validate === 'function') {
-          const err = f.validate(value, currentValues)
-          if (err) {
-            setModalError(err)
-            return
-          }
-        }
+        const err = validateModalField(f, currentValues[f.name], currentValues)
+        if (err) errors[f.name] = err
+      }
+
+      setModalTouched(Object.fromEntries(fields.map((f) => [f.name, true])))
+      setModalFieldErrors(errors)
+
+      const firstInvalid = fields.find((f) => errors[f.name])
+      if (firstInvalid) {
+        const el = modalRef.current?.querySelector(`[name="${firstInvalid.name}"]`)
+        if (el instanceof HTMLElement) el.focus()
+        return
       }
 
       if (fields.length === 1 && fields[0].name === '__single') {
@@ -928,15 +1344,26 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       }
     }
 
-    if (typeof modal.onConfirm === 'function') {
-      const result = await modal.onConfirm(valuesForConfirm)
-      if (result?.ok === false) {
-        setModalError(result.message || 'عملیات انجام نشد.')
-        return
+    setModalError('')
+    modalSubmittingRef.current = true
+    setModalSubmitting(true)
+    try {
+      if (typeof modal.onConfirm === 'function') {
+        const result = await modal.onConfirm(valuesForConfirm)
+        if (result?.ok === false) {
+          setModalError(result.message || 'عملیات انجام نشد.')
+          return
+        }
       }
+      if (modal.draftKey) clearDraft(modal.draftKey)
+      notify(modal.done || 'عملیات با موفقیت انجام شد.')
+      closeModal(true)
+    } catch {
+      setModalError('خطا در انجام عملیات. لطفاً دوباره تلاش کنید.')
+    } finally {
+      modalSubmittingRef.current = false
+      setModalSubmitting(false)
     }
-    notify(modal.done || 'عملیات با موفقیت انجام شد.')
-    closeModal()
   }
 
   useEffect(() => {
@@ -1016,6 +1443,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
           if (Array.isArray(d.classes)) setAdminClasses(d.classes)
           if (Array.isArray(d.announcements)) setAdminAnnouncements(d.announcements)
           if (Array.isArray(d.reports)) setAdminReports(d.reports)
+          if (Array.isArray(d.users)) setAdminUsers(d.users)
         }
         setPortalLoading(false)
       })
@@ -1102,32 +1530,40 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
 
         {!isMockMode && (portalLoading || portalApiError) && (
           <div className="container" style={{ marginTop: '1rem' }}>
-            <div className={`card ${portalApiError ? 'portal-empty-state' : ''}`} role="status" style={{ padding: '1rem 1.25rem' }}>
-              {portalLoading ? (
-                'در حال بارگذاری اطلاعات پنل از سرور...'
-              ) : (
-                <>
-                  <strong style={{ display: 'block', marginBottom: '.5rem' }}>بارگذاری اطلاعات پنل ناموفق بود</strong>
-                  <p style={{ margin: '0 0 .5rem' }}>{portalApiError}</p>
-                  {portalApiReason && (
-                    <p style={{ margin: '0 0 .75rem', fontSize: '.8rem', color: 'var(--muted)' }}>
-                      کد خطا: {portalApiReason}
-                    </p>
+            {portalLoading ? (
+              <div className="card portal-skeleton" role="status" aria-live="polite">
+                <span className="portal-skeleton-label">در حال بارگذاری اطلاعات پنل از سرور...</span>
+                <div className="portal-skeleton-line w-40" aria-hidden="true" />
+                <div className="portal-skeleton-grid" aria-hidden="true">
+                  <div className="portal-skeleton-card" />
+                  <div className="portal-skeleton-card" />
+                  <div className="portal-skeleton-card" />
+                </div>
+                <div className="portal-skeleton-line" aria-hidden="true" />
+                <div className="portal-skeleton-line w-70" aria-hidden="true" />
+              </div>
+            ) : (
+              <div className="card portal-empty-state" role="status" style={{ padding: '1rem 1.25rem' }}>
+                <strong style={{ display: 'block', marginBottom: '.5rem' }}>بارگذاری اطلاعات پنل ناموفق بود</strong>
+                <p style={{ margin: '0 0 .5rem' }}>{portalApiError}</p>
+                {portalApiReason && (
+                  <p style={{ margin: '0 0 .75rem', fontSize: '.8rem', color: 'var(--muted)' }}>
+                    کد خطا: {portalApiReason}
+                  </p>
+                )}
+                <div className="portal-inline-actions">
+                  {portalApiReason === 'unauthorized' ? (
+                    <button type="button" className="btn btn-primary" onClick={onBack}>
+                      بازگشت و ورود مجدد
+                    </button>
+                  ) : (
+                    <button type="button" className="btn btn-primary" onClick={() => setPortalReloadKey((k) => k + 1)}>
+                      تلاش دوباره
+                    </button>
                   )}
-                  <div className="portal-inline-actions">
-                    {portalApiReason === 'unauthorized' ? (
-                      <button type="button" className="btn btn-primary" onClick={onBack}>
-                        بازگشت و ورود مجدد
-                      </button>
-                    ) : (
-                      <button type="button" className="btn btn-primary" onClick={() => setPortalReloadKey((k) => k + 1)}>
-                        تلاش دوباره
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
-            </div>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1176,6 +1612,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                               'مدیریت کلاس‌ها': 'admin-classes',
                               'گزارش‌گیری عملکرد': 'admin-reports',
                               'ارسال اعلان': 'admin-announcements',
+                              'مدیریت کاربران': 'admin-users',
                             }
                             const targetSection = sectionByTitle[card.title]
                             if (targetSection) {
@@ -1345,6 +1782,11 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                   <div className="card portal-empty-state" role="status">
                     <strong>موردی با این فیلتر پیدا نشد</strong>
                     <p>عبارت جستجو یا فیلتر وضعیت را تغییر دهید.</p>
+                    <div className="portal-empty-actions">
+                      <button type="button" className="btn btn-secondary" onClick={() => { setStudentHomeworkQuery(''); setStudentHomeworkFilter('all') }}>
+                        پاک کردن فیلترها
+                      </button>
+                    </div>
                   </div>
                 )
               ) : (
@@ -1456,6 +1898,11 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                   <div className="card portal-empty-state" role="status">
                     <strong>موردی با این فیلتر پیدا نشد</strong>
                     <p>عبارت جستجو یا فیلتر را تغییر دهید.</p>
+                    <div className="portal-empty-actions">
+                      <button type="button" className="btn btn-secondary" onClick={() => { setStudentMessagesQuery(''); setStudentMessagesFilter('all') }}>
+                        پاک کردن فیلترها
+                      </button>
+                    </div>
                   </div>
                 )
               ) : (
@@ -1581,6 +2028,11 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                   <div className="card portal-empty-state" role="status">
                     <strong>موردی با این جستجو پیدا نشد</strong>
                     <p>عبارت جستجو را تغییر دهید.</p>
+                    <div className="portal-empty-actions">
+                      <button type="button" className="btn btn-secondary" onClick={() => setTeacherGradesQuery('')}>
+                        پاک کردن جستجو
+                      </button>
+                    </div>
                   </div>
                 )
               ) : (
@@ -1652,12 +2104,20 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                   <div className="card portal-empty-state" role="status">
                     <strong>موردی با این فیلتر پیدا نشد</strong>
                     <p>عبارت جستجو یا فیلتر وضعیت را تغییر دهید.</p>
+                    <div className="portal-empty-actions">
+                      <button type="button" className="btn btn-secondary" onClick={() => { setTeacherHomeworkQuery(''); setTeacherHomeworkFilter('all') }}>
+                        پاک کردن فیلترها
+                      </button>
+                    </div>
                   </div>
                 )
               ) : (
                 <div className="card portal-empty-state" role="status">
                   <strong>تکلیف یا محتوایی ثبت نشده است</strong>
                   <p>برای شروع، یک تکلیف یا محتوای آموزشی جدید اضافه کنید.</p>
+                  <div className="portal-empty-actions">
+                    <button type="button" className="btn btn-primary" onClick={addTeacherHomework}>افزودن تکلیف/محتوا</button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1704,6 +2164,11 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                   <div className="card portal-empty-state" role="status">
                     <strong>موردی با این جستجو پیدا نشد</strong>
                     <p>عبارت جستجو را تغییر دهید.</p>
+                    <div className="portal-empty-actions">
+                      <button type="button" className="btn btn-secondary" onClick={() => setTeacherMessagesQuery('')}>
+                        پاک کردن جستجو
+                      </button>
+                    </div>
                   </div>
                 )
               ) : (
@@ -1790,12 +2255,151 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                   <div className="card portal-empty-state" role="status">
                     <strong>موردی با این فیلتر پیدا نشد</strong>
                     <p>عبارت جستجو یا فیلتر وضعیت را تغییر دهید.</p>
+                    <div className="portal-empty-actions">
+                      <button type="button" className="btn btn-secondary" onClick={() => { setAdminStudentsQuery(''); setAdminStudentsFilter('all') }}>
+                        پاک کردن فیلترها
+                      </button>
+                    </div>
                   </div>
                 )
               ) : (
                 <div className="card portal-empty-state" role="status">
                   <strong>هنوز دانش‌آموزی ثبت نشده است</strong>
                   <p>برای شروع، با دکمه «ثبت دانش‌آموز جدید» اطلاعات را وارد کنید.</p>
+                  <div className="portal-empty-actions">
+                    <button type="button" className="btn btn-primary" onClick={addAdminStudent}>ثبت دانش‌آموز جدید</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {activeSection === 'admin-users' && (
+          <section className="section portal-section">
+            <div className="container">
+              <div className="section-head">
+                <span className="eyebrow">مدیریت کاربران</span>
+                <h2>حساب‌های کاربری مدرسه</h2>
+                <p>ساخت حساب برای دانش‌آموز، دبیر یا مدیر، تعیین نقش، بازنشانی رمز عبور و فعال یا غیرفعال کردن دسترسی‌ها.</p>
+              </div>
+              <div className="portal-mini-stats">
+                <div className="portal-mini-stat card"><span>کل کاربران</span><strong>{adminUsers.length}</strong></div>
+                <div className="portal-mini-stat card"><span>فعال</span><strong>{adminActiveUsersCount}</strong></div>
+                <div className="portal-mini-stat card"><span>غیرفعال</span><strong>{adminUsers.length - adminActiveUsersCount}</strong></div>
+              </div>
+              <div className="portal-section-toolbar">
+                <button type="button" className="btn btn-primary" onClick={addAdminUser}>ساخت کاربر جدید</button>
+              </div>
+              <div className="portal-toolbar">
+                <input
+                  className="portal-input"
+                  type="search"
+                  aria-label="جستجو در کاربران"
+                  placeholder="جستجو (نام نمایشی یا نام کاربری)..."
+                  value={adminUsersQuery}
+                  onChange={(e) => setAdminUsersQuery(e.target.value)}
+                />
+                <select
+                  className="portal-select"
+                  aria-label="فیلتر نقش کاربران"
+                  value={adminUsersRoleFilter}
+                  onChange={(e) => setAdminUsersRoleFilter(e.target.value)}
+                >
+                  <option value="all">همه نقش‌ها</option>
+                  <option value="admin">مدیر</option>
+                  <option value="teacher">دبیر</option>
+                  <option value="student">دانش‌آموز</option>
+                </select>
+                <select
+                  className="portal-select"
+                  aria-label="فیلتر وضعیت کاربران"
+                  value={adminUsersStatusFilter}
+                  onChange={(e) => setAdminUsersStatusFilter(e.target.value)}
+                >
+                  <option value="all">همه وضعیت‌ها</option>
+                  <option value="active">فعال</option>
+                  <option value="inactive">غیرفعال</option>
+                </select>
+              </div>
+              {adminUsers.length ? (
+                filteredAdminUsers.length ? (
+                  <div className="card portal-table-card">
+                    <div className="portal-table-wrap">
+                      <table className="portal-table portal-users-table">
+                        <thead>
+                          <tr>
+                            <th>کاربر</th>
+                            <th>نام کاربری</th>
+                            <th>نقش</th>
+                            <th>کلاس</th>
+                            <th>وضعیت</th>
+                            <th>تاریخ ایجاد</th>
+                            <th>عملیات</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredAdminUsers.map((u) => {
+                            const isActive = u.active !== false
+                            return (
+                              <tr key={u.id}>
+                                <td><strong>{u.displayName}</strong></td>
+                                <td><span className="portal-ltr">{u.username}</span></td>
+                                <td>
+                                  <span className={`portal-role-badge ${u.role}`}>
+                                    {adminUserRoleLabel[u.role] || u.role}
+                                  </span>
+                                </td>
+                                <td>{u.className || '—'}</td>
+                                <td>
+                                  <span className={`portal-badge-status ${isActive ? 'good' : 'danger'}`}>
+                                    {isActive ? 'فعال' : 'غیرفعال'}
+                                  </span>
+                                </td>
+                                <td>{formatUserDate(u.createdAt)}</td>
+                                <td>
+                                  <div className="portal-inline-actions portal-user-actions">
+                                    <button type="button" className="btn btn-secondary" onClick={() => editAdminUser(u)}>ویرایش</button>
+                                    <button type="button" className="btn btn-secondary" onClick={() => resetAdminUserPassword(u)}>تغییر رمز</button>
+                                    <button type="button" className="btn btn-secondary" onClick={() => toggleAdminUserActive(u)}>
+                                      {isActive ? 'غیرفعال‌سازی' : 'فعال‌سازی'}
+                                    </button>
+                                    <button type="button" className="btn btn-secondary portal-danger-btn" onClick={() => deleteAdminUser(u)}>حذف</button>
+                                  </div>
+                                </td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="card portal-empty-state" role="status">
+                    <strong>کاربری با این فیلتر پیدا نشد</strong>
+                    <p>عبارت جستجو یا فیلتر نقش و وضعیت را تغییر دهید.</p>
+                    <div className="portal-empty-actions">
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => {
+                          setAdminUsersQuery('')
+                          setAdminUsersRoleFilter('all')
+                          setAdminUsersStatusFilter('all')
+                        }}
+                      >
+                        پاک کردن فیلترها
+                      </button>
+                    </div>
+                  </div>
+                )
+              ) : (
+                <div className="card portal-empty-state" role="status">
+                  <strong>هنوز کاربری ثبت نشده است</strong>
+                  <p>برای شروع، با دکمه «ساخت کاربر جدید» اولین حساب را بسازید.</p>
+                  <div className="portal-empty-actions">
+                    <button type="button" className="btn btn-primary" onClick={addAdminUser}>ساخت کاربر جدید</button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1851,12 +2455,20 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                   <div className="card portal-empty-state" role="status">
                     <strong>موردی با این جستجو پیدا نشد</strong>
                     <p>عبارت جستجو را تغییر دهید.</p>
+                    <div className="portal-empty-actions">
+                      <button type="button" className="btn btn-secondary" onClick={() => setAdminClassesQuery('')}>
+                        پاک کردن جستجو
+                      </button>
+                    </div>
                   </div>
                 )
               ) : (
                 <div className="card portal-empty-state" role="status">
                   <strong>هنوز کلاسی ثبت نشده است</strong>
                   <p>برای ایجاد کلاس جدید از دکمه «افزودن کلاس جدید» استفاده کنید.</p>
+                  <div className="portal-empty-actions">
+                    <button type="button" className="btn btn-primary" onClick={addAdminClass}>افزودن کلاس جدید</button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1915,12 +2527,20 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                   <div className="card portal-empty-state" role="status">
                     <strong>موردی با این فیلتر پیدا نشد</strong>
                     <p>عبارت جستجو یا فیلتر وضعیت را تغییر دهید.</p>
+                    <div className="portal-empty-actions">
+                      <button type="button" className="btn btn-secondary" onClick={() => { setAdminAnnouncementsQuery(''); setAdminAnnouncementsFilter('all') }}>
+                        پاک کردن فیلترها
+                      </button>
+                    </div>
                   </div>
                 )
               ) : (
                 <div className="card portal-empty-state" role="status">
                   <strong>اعلانی ثبت نشده است</strong>
                   <p>برای اطلاع‌رسانی، یک اعلان جدید ایجاد کنید.</p>
+                  <div className="portal-empty-actions">
+                    <button type="button" className="btn btn-primary" onClick={addAdminAnnouncement}>ایجاد اعلان جدید</button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1978,6 +2598,11 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                   <div className="card portal-empty-state" role="status">
                     <strong>موردی با این فیلتر پیدا نشد</strong>
                     <p>عبارت جستجو یا فیلتر وضعیت را تغییر دهید.</p>
+                    <div className="portal-empty-actions">
+                      <button type="button" className="btn btn-secondary" onClick={() => { setAdminReportsQuery(''); setAdminReportsFilter('all') }}>
+                        پاک کردن فیلترها
+                      </button>
+                    </div>
                   </div>
                 )
               ) : (
@@ -2065,10 +2690,10 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       </div>
 
       {modal && (
-        <div className="portal-modal-backdrop" onClick={closeModal} role="presentation">
+        <div className="portal-modal-backdrop" onClick={() => closeModal()} role="presentation">
           <div
             ref={modalRef}
-            className={`portal-modal ${modal.schedule ? 'portal-modal-schedule' : ''}`}
+            className={`portal-modal ${modal.schedule ? 'portal-modal-schedule' : ''}${modal.danger ? ' is-danger' : ''}`}
             role="dialog"
             aria-modal="true"
             aria-labelledby="portal-modal-title"
@@ -2096,51 +2721,88 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                 ))}
               </div>
             )}
+            {modal.draftKey && modalDraftRestored && (
+              <div className="portal-draft-note" role="status">
+                <span>پیش‌نویس ذخیره‌شده بازیابی شد. می‌توانید ادامه دهید یا آن را پاک کنید.</span>
+                <button type="button" className="portal-draft-clear" onClick={clearModalDraft}>پاک کردن پیش‌نویس</button>
+              </div>
+            )}
+            {modal.draftKey && modalDraftAvailable && !modalDraftRestored && (
+              <div className="portal-draft-note is-saved" role="status">
+                پیش‌نویس به‌صورت خودکار ذخیره شد.
+              </div>
+            )}
             {Array.isArray(modal.fields) && modal.fields.length > 0 ? (
               <div className="portal-modal-fields">
-                {modal.fields.map((f) => (
-                  <label key={f.name} className="portal-modal-field">
-                    <span>{f.label}{f.required !== false ? ' *' : ''}</span>
-                    {f.type === 'textarea' ? (
-                      <textarea
-                        value={formValues[f.name] ?? ''}
-                        onChange={(e) => { setFormValues((v) => ({ ...v, [f.name]: e.target.value })); if (modalError) setModalError('') }}
-                        placeholder={f.placeholder || f.label}
-                        rows={f.rows || 4}
-                        aria-invalid={!!modalError}
-                        aria-describedby={modalError ? 'portal-modal-error' : undefined}
-                      />
-                    ) : f.type === 'select' ? (
-                      <select
-                        value={formValues[f.name] ?? ''}
-                        onChange={(e) => { setFormValues((v) => ({ ...v, [f.name]: e.target.value })); if (modalError) setModalError('') }}
-                        aria-invalid={!!modalError}
-                        aria-describedby={modalError ? 'portal-modal-error' : undefined}
-                      >
-                        {(f.options || []).map((opt) => (
-                          <option key={String(opt.value)} value={String(opt.value)}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <input
-                        type={f.type || 'text'}
-                        value={formValues[f.name] ?? ''}
-                        onChange={(e) => { setFormValues((v) => ({ ...v, [f.name]: e.target.value })); if (modalError) setModalError('') }}
-                        placeholder={f.placeholder || f.label}
-                        aria-invalid={!!modalError}
-                        aria-describedby={modalError ? 'portal-modal-error' : undefined}
-                      />
-                    )}
-                  </label>
-                ))}
+                {modal.fields.map((f) => {
+                  const fieldId = `portal-field-${f.name}`
+                  const errId = `${fieldId}-error`
+                  const hintId = `${fieldId}-hint`
+                  const error = modalFieldErrors[f.name]
+                  const describedBy = [error ? errId : '', f.hint ? hintId : '', modalError ? 'portal-modal-error' : '']
+                    .filter(Boolean)
+                    .join(' ') || undefined
+                  return (
+                    <label key={f.name} className={`portal-modal-field${error ? ' has-error' : ''}`}>
+                      <span>{f.label}{f.required !== false ? ' *' : ''}</span>
+                      {f.type === 'textarea' ? (
+                        <textarea
+                          id={fieldId}
+                          name={f.name}
+                          value={formValues[f.name] ?? ''}
+                          onChange={(e) => updateModalField(f, e.target.value)}
+                          onBlur={() => touchModalField(f)}
+                          placeholder={f.placeholder || f.label}
+                          rows={f.rows || 4}
+                          aria-invalid={error ? 'true' : 'false'}
+                          aria-describedby={describedBy}
+                        />
+                      ) : f.type === 'select' ? (
+                        <select
+                          id={fieldId}
+                          name={f.name}
+                          value={formValues[f.name] ?? ''}
+                          onChange={(e) => updateModalField(f, e.target.value)}
+                          onBlur={() => touchModalField(f)}
+                          aria-invalid={error ? 'true' : 'false'}
+                          aria-describedby={describedBy}
+                        >
+                          {(f.options || []).map((opt) => (
+                            <option key={String(opt.value)} value={String(opt.value)}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          id={fieldId}
+                          name={f.name}
+                          type={f.type || 'text'}
+                          value={formValues[f.name] ?? ''}
+                          onChange={(e) => updateModalField(f, e.target.value)}
+                          onBlur={() => touchModalField(f)}
+                          placeholder={f.placeholder || f.label}
+                          autoComplete={f.type === 'password' ? 'new-password' : undefined}
+                          aria-invalid={error ? 'true' : 'false'}
+                          aria-describedby={describedBy}
+                        />
+                      )}
+                      {f.hint && !error && (
+                        <small id={hintId} className="portal-field-hint">{f.hint}</small>
+                      )}
+                      {error && (
+                        <small id={errId} className="portal-field-error" role="alert">{error}</small>
+                      )}
+                    </label>
+                  )
+                })}
               </div>
             ) : modal.field ? (
               <label className="portal-modal-field">
                 <span>{modal.field}</span>
                 <input
                   type="text"
+                  name="__single"
                   value={inputValue}
                   onChange={(e) => { setInputValue(e.target.value); if (modalError) setModalError('') }}
                   placeholder={modal.field}
@@ -2151,8 +2813,24 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
             ) : null}
             {modalError && <p id="portal-modal-error" className="portal-modal-error" role="alert">{modalError}</p>}
             <div className="portal-modal-actions">
-              <button type="button" className="btn btn-primary" onClick={confirmModal} title={modal.actionTitle || modal.action}>{modal.action || 'تأیید'}</button>
-              <button type="button" className="btn btn-secondary" onClick={closeModal} title={modal.cancelAction || 'انصراف'}>{modal.cancelAction || 'انصراف'}</button>
+              <button
+                type="button"
+                className={`btn ${modal.danger ? 'btn-danger' : 'btn-primary'}`}
+                onClick={confirmModal}
+                disabled={modalSubmitting}
+                aria-busy={modalSubmitting ? 'true' : undefined}
+                title={modal.actionTitle || modal.action}
+              >
+                {modalSubmitting ? (
+                  <>
+                    <span className="spinner" aria-hidden="true" />
+                    در حال انجام...
+                  </>
+                ) : (
+                  modal.action || 'تأیید'
+                )}
+              </button>
+              <button type="button" className="btn btn-secondary" onClick={() => closeModal()} disabled={modalSubmitting} title={modal.cancelAction || 'انصراف'}>{modal.cancelAction || 'انصراف'}</button>
             </div>
           </div>
         </div>

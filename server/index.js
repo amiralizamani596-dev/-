@@ -2,7 +2,21 @@ import cors from 'cors'
 import express from 'express'
 import cookieParser from 'cookie-parser'
 import crypto from 'node:crypto'
-import { findUser, verifyPassword, registerUser, publicUser } from './users.js'
+import {
+  findUser,
+  findUserById,
+  verifyPassword,
+  registerUser,
+  publicUser,
+  publicAdminUser,
+  listUsers,
+  createUser,
+  updateUser,
+  setUserPassword,
+  deleteUser,
+  countActiveAdmins,
+  normalizeUsername,
+} from './users.js'
 
 const app = express()
 const PORT = Number(process.env.PORT || 3001)
@@ -78,6 +92,16 @@ function createSession(user) {
     createdAt: Date.now(),
   })
   return id
+}
+
+function revokeSessionsFor(username, { exceptSessionId } = {}) {
+  const key = normalizeUsername(username)
+  if (!key) return
+  for (const [id, session] of sessions) {
+    if (normalizeUsername(session.username) === key && id !== exceptSessionId) {
+      sessions.delete(id)
+    }
+  }
 }
 
 function requireAuth(req, res) {
@@ -217,6 +241,9 @@ app.post('/api/auth/login', async (req, res) => {
   if (!ok) {
     return res.status(401).json({ ok: false, reason: 'invalid_credentials', message: 'نام کاربری یا رمز عبور نادرست است.' })
   }
+  if (user.active === false) {
+    return res.status(403).json({ ok: false, reason: 'account_disabled', message: 'حساب کاربری شما غیرفعال شده است. با مدیر مدرسه تماس بگیرید.' })
+  }
 
   const sessionId = createSession(user)
   res.cookie(SESSION_COOKIE, sessionId, cookieOptions())
@@ -298,7 +325,8 @@ app.get('/api/portal/bootstrap', (req, res) => {
   if (!session) return
   const data = portalData[session.role]
   if (!data) return res.status(400).json({ ok: false, reason: 'invalid_role', message: 'نقش نامعتبر است.' })
-  return res.json({ ok: true, role: session.role, data })
+  const extra = session.role === 'admin' ? { users: listUsers() } : {}
+  return res.json({ ok: true, role: session.role, data: { ...data, ...extra } })
 })
 
 // --- Student mutations ---
@@ -469,6 +497,148 @@ app.post('/api/portal/admin/reports/:id/refresh', (req, res) => {
   item.status = 'ready'
   item.summary = item.summary || 'گزارش به‌روزرسانی شد.'
   return res.json({ ok: true, item })
+})
+
+// --- Admin user management ---
+app.get('/api/portal/admin/users', (req, res) => {
+  const session = requireRole(req, res, 'admin')
+  if (!session) return
+  return res.json({ ok: true, users: listUsers() })
+})
+
+app.post('/api/portal/admin/users', async (req, res) => {
+  const session = requireRole(req, res, 'admin')
+  if (!session) return
+  const { username, password, role, displayName, className } = req.body || {}
+
+  if (!role || !ROLES.includes(role)) {
+    return res.status(400).json({ ok: false, reason: 'invalid_role', message: 'نقش نامعتبر است.' })
+  }
+  if (typeof username !== 'string' || typeof password !== 'string') {
+    return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'نام کاربری یا رمز عبور نامعتبر است.' })
+  }
+
+  const u = username.trim()
+  if (u.length < 3) {
+    return res.status(400).json({ ok: false, reason: 'username_too_short', message: 'نام کاربری باید حداقل ۳ نویسه باشد.' })
+  }
+  if (/\s/.test(u)) {
+    return res.status(400).json({ ok: false, reason: 'invalid_username', message: 'نام کاربری نباید فاصله داشته باشد.' })
+  }
+  if (password.length < 4) {
+    return res.status(400).json({ ok: false, reason: 'password_too_short', message: 'رمز عبور باید حداقل ۴ نویسه باشد.' })
+  }
+
+  const result = await createUser({
+    username: u,
+    password,
+    role,
+    displayName: typeof displayName === 'string' ? displayName : '',
+    className: typeof className === 'string' ? className : '',
+  })
+
+  if (!result.ok) {
+    return res.status(409).json({ ok: false, reason: 'username_taken', message: 'این نام کاربری قبلاً ثبت شده است.' })
+  }
+
+  return res.status(201).json({ ok: true, item: publicAdminUser(result.user) })
+})
+
+app.patch('/api/portal/admin/users/:id', (req, res) => {
+  const session = requireRole(req, res, 'admin')
+  if (!session) return
+  const target = findUserById(req.params.id)
+  if (!target) return res.status(404).json({ ok: false, reason: 'not_found', message: 'کاربر پیدا نشد.' })
+
+  const isSelf = normalizeUsername(target.username) === normalizeUsername(session.username)
+  const patch = {}
+
+  if (req.body?.displayName !== undefined) {
+    if (typeof req.body.displayName !== 'string' || !req.body.displayName.trim()) {
+      return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'نام نمایشی الزامی است.' })
+    }
+    patch.displayName = req.body.displayName.trim()
+  }
+  if (req.body?.className !== undefined) {
+    patch.className = typeof req.body.className === 'string' ? req.body.className : ''
+  }
+  if (req.body?.role !== undefined) {
+    if (!ROLES.includes(req.body.role)) {
+      return res.status(400).json({ ok: false, reason: 'invalid_role', message: 'نقش نامعتبر است.' })
+    }
+    patch.role = req.body.role
+  }
+  if (req.body?.active !== undefined) {
+    patch.active = Boolean(req.body.active)
+  }
+
+  const wasActiveAdmin = target.role === 'admin' && target.active !== false
+  const nextRole = patch.role ?? target.role
+  const nextActive = patch.active ?? (target.active !== false)
+  const staysActiveAdmin = nextRole === 'admin' && nextActive
+
+  if (wasActiveAdmin && !staysActiveAdmin) {
+    if (isSelf) {
+      return res.status(400).json({ ok: false, reason: 'self_lockout', message: 'نمی‌توانید نقش مدیر یا وضعیت فعال حساب خودتان را تغییر دهید.' })
+    }
+    if (countActiveAdmins() <= 1) {
+      return res.status(400).json({ ok: false, reason: 'last_admin', message: 'حداقل یک مدیر فعال باید در سامانه باقی بماند.' })
+    }
+  }
+
+  const result = updateUser(target.id, patch)
+  if (!result.ok) {
+    return res.status(400).json({ ok: false, reason: result.reason || 'invalid_payload', message: 'به‌روزرسانی کاربر انجام نشد.' })
+  }
+
+  const key = normalizeUsername(target.username)
+  for (const [id, s] of sessions) {
+    if (normalizeUsername(s.username) !== key) continue
+    if (result.user.active === false || s.role !== result.user.role) {
+      sessions.delete(id)
+    } else {
+      s.displayName = result.user.displayName
+    }
+  }
+
+  return res.json({ ok: true, item: publicAdminUser(result.user) })
+})
+
+app.post('/api/portal/admin/users/:id/password', async (req, res) => {
+  const session = requireRole(req, res, 'admin')
+  if (!session) return
+  const target = findUserById(req.params.id)
+  if (!target) return res.status(404).json({ ok: false, reason: 'not_found', message: 'کاربر پیدا نشد.' })
+
+  const { password } = req.body || {}
+  if (typeof password !== 'string' || password.length < 4) {
+    return res.status(400).json({ ok: false, reason: 'password_too_short', message: 'رمز عبور باید حداقل ۴ نویسه باشد.' })
+  }
+
+  const result = await setUserPassword(target.id, password)
+  if (!result.ok) return res.status(404).json({ ok: false, reason: 'not_found', message: 'کاربر پیدا نشد.' })
+
+  revokeSessionsFor(target.username, { exceptSessionId: session.id })
+  return res.json({ ok: true })
+})
+
+app.delete('/api/portal/admin/users/:id', (req, res) => {
+  const session = requireRole(req, res, 'admin')
+  if (!session) return
+  const target = findUserById(req.params.id)
+  if (!target) return res.status(404).json({ ok: false, reason: 'not_found', message: 'کاربر پیدا نشد.' })
+
+  const isSelf = normalizeUsername(target.username) === normalizeUsername(session.username)
+  if (isSelf) {
+    return res.status(400).json({ ok: false, reason: 'self_delete', message: 'نمی‌توانید حساب کاربری خودتان را حذف کنید.' })
+  }
+  if (target.role === 'admin' && target.active !== false && countActiveAdmins() <= 1) {
+    return res.status(400).json({ ok: false, reason: 'last_admin', message: 'حداقل یک مدیر فعال باید در سامانه باقی بماند.' })
+  }
+
+  deleteUser(target.id)
+  revokeSessionsFor(target.username)
+  return res.json({ ok: true, id: target.id })
 })
 
 app.use((req, res) => {

@@ -75,5 +75,10 @@ export const portalApi = {
     addAnnouncement: (body) => mutation('/api/portal/admin/announcements', 'POST', body),
     updateAnnouncement: (id, body) => mutation(`/api/portal/admin/announcements/${encodeURIComponent(id)}`, 'PATCH', body),
     refreshReport: (id) => mutation(`/api/portal/admin/reports/${encodeURIComponent(id)}/refresh`, 'POST'),
+    listUsers: () => request('/api/portal/admin/users'),
+    createUser: (body) => mutation('/api/portal/admin/users', 'POST', body),
+    updateUser: (id, body) => mutation(`/api/portal/admin/users/${encodeURIComponent(id)}`, 'PATCH', body),
+    resetUserPassword: (id, body) => mutation(`/api/portal/admin/users/${encodeURIComponent(id)}/password`, 'POST', body),
+    deleteUser: (id) => mutation(`/api/portal/admin/users/${encodeURIComponent(id)}`, 'DELETE'),
   },
 }
