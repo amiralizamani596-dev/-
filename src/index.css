@@ -263,9 +263,9 @@ ul { margin: 0; padding: 0; }
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 18px 18px 18px 6px;
   box-shadow: var(--shadow-sm);
-  transition: background-color .25s ease, border-color .25s ease;
+  transition: background-color .25s ease, border-color .25s ease, box-shadow .2s ease, transform .2s ease;
 }
 
 .muted { color: var(--muted); }
