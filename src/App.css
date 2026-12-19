@@ -465,8 +465,10 @@
 .portal-slider-controls > button { width:40px; height:40px; border-radius:12px; border:1px solid var(--border); background:#fff; color:var(--primary-dark); font-size:1.3rem; cursor:pointer; box-shadow:var(--shadow-sm); flex: 0 0 auto; }
 .portal-dots { flex-wrap: wrap; justify-content: center; }
 .portal-dots { display:inline-flex; gap:.45rem; }
-.portal-dot { width:10px; height:10px; border-radius:999px; border:0; padding:0; cursor:pointer; background:#c7d2fe; }
-.portal-dot.active { width:26px; background:var(--gradient); }
+.portal-dot { width:24px; height:24px; border-radius:999px; border:0; padding:0; cursor:pointer; background:transparent; display:inline-flex; align-items:center; justify-content:center; }
+.portal-dot::before { content:''; width:10px; height:10px; border-radius:999px; background:#c7d2fe; transition:width .2s ease, background .2s ease; }
+.portal-dot.active::before { width:26px; background:var(--gradient); }
+.portal-dot:focus-visible { outline:2px solid rgba(79, 70, 229, 0.55); outline-offset:2px; }
 
 .portal-cards-grid { grid-template-columns: repeat(3, 1fr); }
 .portal-info-card { padding:1.15rem; transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }

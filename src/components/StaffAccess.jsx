@@ -24,7 +24,7 @@ export default function StaffAccess({ onAdminSelect, onTeacherSelect, onBack }) 
 
       <header className="login-topbar">
         <div className="container login-topbar-inner">
-          <button type="button" className="brand login-brand" onClick={onBack} aria-label="بازگشت به صفحه اصلی">
+          <button type="button" className="brand login-brand" onClick={onBack} title="بازگشت به صفحه اصلی">
             <span className="brand-mark" aria-hidden="true">م</span>
             <span className="brand-text">
               <strong>مدرسه‌یار</strong>

@@ -249,9 +249,16 @@ function HeroSlider({ role, onNotify, onNavigate }) {
         </div>
         <div className="portal-slider-controls">
           <button type="button" onClick={() => goSlide(-1)} aria-label="اسلاید قبلی">‹</button>
-          <div className="portal-dots" role="tablist" aria-label="اسلایدها">
+          <div className="portal-dots" role="group" aria-label="اسلایدها">
             {slides.map((s, i) => (
-              <button key={s.id} type="button" className={`portal-dot ${i === index ? 'active' : ''}`} onClick={() => setIndex(i)} aria-label={`اسلاید ${i + 1}`} aria-selected={i === index} />
+              <button
+                key={s.id}
+                type="button"
+                className={`portal-dot ${i === index ? 'active' : ''}`}
+                onClick={() => setIndex(i)}
+                aria-label={`اسلاید ${i + 1}`}
+                aria-current={i === index ? 'true' : undefined}
+              />
             ))}
           </div>
           <button type="button" onClick={() => goSlide(1)} aria-label="اسلاید بعدی">›</button>
@@ -1056,7 +1063,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       <a href="#portal-main" className="skip-link">پرش به محتوای پنل</a>
       <header className="portal-header site-header">
         <div className="container nav-wrap">
-          <button type="button" className="brand portal-brand" onClick={onBack} aria-label="بازگشت به صفحه اصلی">
+          <button type="button" className="brand portal-brand" onClick={onBack} title="بازگشت به صفحه اصلی">
             <span className="brand-mark" aria-hidden="true">م</span>
             <span className="brand-text">
               <strong>مدرسه‌یار</strong>
