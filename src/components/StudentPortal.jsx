@@ -65,9 +65,35 @@ const teacherAttendanceSeed = [
   { id: 'att-2', name: 'مریم کاظمی', status: 'present' },
   { id: 'att-3', name: 'سینا احمدی', status: 'late' },
   { id: 'att-4', name: 'نگار حسینی', status: 'absent' },
-  { id: 'att-5', name: 'پارسا محمدی', status: 'present' },
-  { id: 'att-6', name: 'الهام کریمی', status: 'present' },
 ]
+
+const studentAttendanceSeed = [
+  { id: 'att-1', date: '۱۴۰۵/۰۹/۰۱', className: 'هشتم پویش', status: 'present' },
+]
+
+const demoProfiles = {
+  admin: { name: 'مدیر مدرسه', username: 'admin', roleTitle: 'مدیر', phone: '—', className: '', org: 'مدیر' },
+  teacher: { name: 'دبیر', username: 'teacher', roleTitle: 'دبیر', phone: '—', className: '', org: 'دبیر' },
+  student: { name: 'دانش‌آموز', username: 'student', roleTitle: 'دانش‌آموز', phone: '—', className: 'هشتم پویش', org: 'هشتم پویش' },
+}
+
+function toFaDigits(value) {
+  return String(value ?? '').replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[Number(d)])
+}
+
+function getTodayFaDayName() {
+  const names = ['یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه', 'شنبه']
+  return names[new Date().getDay()] || 'شنبه'
+}
+
+function normalizeGradeDigits(str) {
+  return String(str ?? '')
+    .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
+    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+    .replace(/،/g, '.')
+    .replace(/,/g, '.')
+    .trim()
+}
 
 const teacherGradesSeed = [
   { id: 'tg-1', student: 'علی رضایی', className: 'هشتم پویش', assessment: 'آزمون فصل ۳ ریاضی', date: '۱۴۰۵/۰۹/۰۱', score: '۱۹', outOf: 20 },
@@ -192,7 +218,7 @@ const quickActions = {
   ],
 }
 
-function HeroSlider({ role, onNotify, onNavigate }) {
+function HeroSlider({ role, onNotify, onNavigate, summary }) {
   const slides = useMemo(() => {
     const roleLabel = role === 'admin' ? 'مدیر' : role === 'teacher' ? 'دبیر' : 'دانش‌آموز'
     const panelLabel = role === 'admin' ? 'پنل مدیریت' : role === 'teacher' ? 'پنل دبیر' : 'پنل دانش‌آموز'
@@ -290,9 +316,16 @@ function HeroSlider({ role, onNotify, onNavigate }) {
             <div className="portal-glass main">
               <h3>داشبورد امروز</h3>
               <ul>
-                <li><span>کلاس‌های امروز</span><b>۴ جلسه</b></li>
-                <li><span>اقدامات فعال</span><b>۳ مورد</b></li>
-                <li><span>اعلان جدید</span><b>۲ پیام</b></li>
+                {(Array.isArray(summary) && summary.length
+                  ? summary
+                  : [
+                      { label: 'کلاس‌های امروز', value: '۰ جلسه' },
+                      { label: 'اقدامات فعال', value: '۰ مورد' },
+                      { label: 'اعلان جدید', value: '۰ پیام' },
+                    ]
+                ).map((item) => (
+                  <li key={item.label}><span>{item.label}</span><b>{item.value}</b></li>
+                ))}
               </ul>
             </div>
             <div className="portal-glass mini"><p>وضعیت کلی</p><strong>پایدار و به‌روز</strong></div>
@@ -332,10 +365,16 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   const [modalDraftAvailable, setModalDraftAvailable] = useState(false)
   const [modalDraftRestored, setModalDraftRestored] = useState(false)
   const [activeSection, setActiveSection] = useState('dashboard')
+  const [portalProfile, setPortalProfile] = useState(() => ({ ...(demoProfiles[role] || demoProfiles.student) }))
+  const [portalSettings, setPortalSettings] = useState({ notifications: true, summary: true })
+  const [portalSchedule, setPortalSchedule] = useState(weeklySchedule)
   const [studentHomework, setStudentHomework] = useState(studentHomeworkSeed)
   const [studentGrades, setStudentGrades] = useState(studentGradesSeed)
   const [studentMessages, setStudentMessages] = useState(studentMessagesSeed)
+  const [studentAttendance, setStudentAttendance] = useState(studentAttendanceSeed)
   const [teacherAttendance, setTeacherAttendance] = useState(teacherAttendanceSeed)
+  const [teacherAttendanceMeta, setTeacherAttendanceMeta] = useState({ className: 'هشتم پویش', date: '۱۴۰۵/۰۹/۰۱' })
+  const [teacherStudents, setTeacherStudents] = useState(adminStudentsSeed)
   const [teacherGrades, setTeacherGrades] = useState(teacherGradesSeed)
   const [teacherHomework, setTeacherHomework] = useState(teacherHomeworkSeed)
   const [teacherMessages, setTeacherMessages] = useState(teacherMessagesSeed)
@@ -375,7 +414,6 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
 
   const isAdmin = role === 'admin'
   const isTeacher = role === 'teacher'
-  const cards = isAdmin ? adminCards : isTeacher ? teacherCards : studentCards
   const actions = isAdmin ? quickActions.admin : isTeacher ? quickActions.teacher : quickActions.student
   const headerSmall = isAdmin ? 'پنل مدیریت' : isTeacher ? 'پنل دبیر' : 'حساب دانش‌آموز'
   const panelEyebrow = isAdmin ? 'پنل مدیر' : isTeacher ? 'پنل دبیر' : 'پنل دانش‌آموز'
@@ -390,12 +428,6 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     : isTeacher
       ? 'مجموعه‌ای از ابزارهای کاربردی برای دبیر جهت مدیریت کلاس، نمرات و تکالیف.'
       : 'مجموعه‌ای از ابزارهای کاربردی برای دانش‌آموز با طراحی مدرن و دسترسی سریع.'
-  const stats = isAdmin
-    ? [['دانش‌آموزان فعال', '۳۲۰'], ['کلاس‌های امروز', '۱۸'], ['اعلان‌های ارسال‌شده', '۲۷'], ['درخواست‌های بررسی', '۸']]
-    : isTeacher
-      ? [['کلاس‌های امروز', '۴'], ['دانش‌آموزان تحت آموزش', '۹۶'], ['تکالیف بررسی‌نشده', '۷'], ['پیام‌های جدید', '۳']]
-      : [['میانگین نمرات', '۱۸.۴'], ['تکالیف باز', '۳'], ['جلسات امروز', '۴'], ['پیام‌های جدید', '۲']]
-
   const portalSections = useMemo(() => {
     if (role === 'teacher') {
       return [
@@ -425,6 +457,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       { id: 'schedule', label: 'برنامه هفتگی' },
       { id: 'homework', label: 'تکالیف' },
       { id: 'grades', label: 'نمرات' },
+      { id: 'attendance', label: 'حضور و غیاب' },
       { id: 'messages', label: 'اعلان‌ها' },
       { id: 'profile', label: 'پروفایل و تنظیمات' },
     ]
@@ -515,9 +548,19 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       done: 'وضعیت حضور و غیاب جلسه با موفقیت ثبت شد.',
       onConfirm: async () => {
         if (!isMockMode) {
-          const res = await portalApi.teacher.saveAttendance({ students: teacherAttendance })
+          const res = await portalApi.teacher.saveAttendance({
+            className: teacherAttendanceMeta.className,
+            date: teacherAttendanceMeta.date,
+            students: teacherAttendance,
+          })
           if (!res.ok) return { ok: false, message: res.message }
           if (Array.isArray(res.attendance?.students)) setTeacherAttendance(res.attendance.students)
+          if (res.attendance?.className || res.attendance?.date) {
+            setTeacherAttendanceMeta((prev) => ({
+              className: res.attendance.className || prev.className,
+              date: res.attendance.date || prev.date,
+            }))
+          }
         }
       },
     })
@@ -537,7 +580,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       title: 'ثبت/ویرایش نمره',
       desc: `${target.student} • ${target.className}\n${target.assessment} • ${target.date}`,
       action: 'ثبت نمره',
-      done: `نمره «${target.student}» با موفقیت ثبت شد (نمونه).`,
+      done: `نمره «${target.student}» با موفقیت ثبت شد.`,
       fields: [
         {
           name: 'outOf',
@@ -578,6 +621,91 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
         setTeacherGrades((items) =>
           items.map((g) => (g.id === id ? { ...g, ...payload } : g)),
         )
+      },
+    })
+  }
+
+  const addTeacherGrade = () => {
+    openModal({
+      title: 'ثبت نمره جدید',
+      desc: 'دانش‌آموز، درس و ارزیابی نمره جدید را وارد کنید.',
+      action: 'ثبت نمره',
+      done: 'نمره جدید با موفقیت ثبت شد.',
+      fields: [
+        {
+          name: 'studentId',
+          label: 'دانش‌آموز',
+          type: 'select',
+          required: true,
+          initialValue: teacherStudents[0]?.id || '',
+          options: teacherStudents.map((s) => ({ value: s.id, label: `${s.name} — ${s.className}` })),
+        },
+        { name: 'subject', label: 'درس', placeholder: 'مثلاً ریاضی', required: true },
+        { name: 'assessment', label: 'عنوان ارزیابی', placeholder: 'مثلاً آزمون فصل ۴', required: true },
+        {
+          name: 'date',
+          label: 'تاریخ',
+          placeholder: 'مثلاً ۱۴۰۵/۰۹/۱۰',
+          required: true,
+          initialValue: new Date().toLocaleDateString('fa-IR-u-nu-latn'),
+        },
+        {
+          name: 'outOf',
+          label: 'مقیاس نمره',
+          type: 'select',
+          required: true,
+          initialValue: '20',
+          options: [
+            { value: '5', label: 'از ۵ نمره' },
+            { value: '10', label: 'از ۱۰ نمره' },
+            { value: '20', label: 'از ۲۰ نمره' },
+          ],
+        },
+        {
+          name: 'score',
+          label: 'نمره',
+          placeholder: 'مثلاً ۱۸ یا 4.5',
+          required: true,
+          validate: (value, allValues) => {
+            const normalized = normalizeGradeDigits(value)
+            if (!/^\d{1,2}(\.\d{1,2})?$/.test(normalized)) return 'نمره باید عددی معتبر باشد.'
+            const num = Number(normalized)
+            const max = Number(allValues?.outOf || 20)
+            if (Number.isNaN(num) || num < 0 || num > max) return `نمره باید بین ۰ تا ${max} باشد.`
+            return ''
+          },
+        },
+      ],
+      onConfirm: async (values) => {
+        const score = normalizeGradeDigits(values.score)
+        const payload = {
+          studentId: values.studentId,
+          subject: values.subject,
+          assessment: values.assessment,
+          date: values.date,
+          score,
+          outOf: Number(values.outOf),
+        }
+        if (!isMockMode) {
+          const res = await portalApi.teacher.addGrade(payload)
+          if (!res.ok) return { ok: false, message: res.message }
+          setTeacherGrades((items) => [res.item, ...items])
+          return
+        }
+        const student = teacherStudents.find((s) => s.id === values.studentId)
+        setTeacherGrades((items) => [
+          {
+            id: `gr-${Date.now()}`,
+            student: student?.name || '—',
+            className: student?.className || '',
+            subject: values.subject,
+            assessment: values.assessment,
+            date: values.date,
+            score,
+            outOf: Number(values.outOf),
+          },
+          ...items,
+        ])
       },
     })
   }
@@ -633,7 +761,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     setTeacherHomework((items) =>
       items.map((hw) => (hw.id === id ? { ...hw, status: next } : hw)),
     )
-    notify('وضعیت تکلیف به‌روزرسانی شد (نمونه).')
+    notify('وضعیت تکلیف به‌روزرسانی شد.')
   }
 
   const openTeacherMessage = (msg) => {
@@ -644,9 +772,12 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     } else {
       setTeacherMessages((items) => items.map((m) => (m.id === msg.id ? { ...m, read: true } : m)))
     }
+    const repliesText = (msg.replies || [])
+      .map((reply) => `↩ ${reply.author} (${reply.date}): ${reply.body}`)
+      .join('\n')
     openModal({
       title: msg.title,
-      desc: `${msg.from} • ${msg.date}\n\n${msg.body}`,
+      desc: `${msg.from} • ${msg.date}\n\n${msg.body}${repliesText ? `\n\nپاسخ‌ها:\n${repliesText}` : ''}`,
       action: 'بستن',
       done: 'پیام مشاهده شد.',
     })
@@ -655,20 +786,35 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   const replyTeacherMessage = (msg) => {
     openModal({
       title: `پاسخ به: ${msg.title}`,
-      desc: `گیرنده/فرستنده: ${msg.from}\nپاسخ شما برای این پیام ثبت می‌شود (نمونه).`,
+      desc: `گیرنده/فرستنده: ${msg.from}\nپاسخ شما برای این پیام ثبت می‌شود.`,
       action: 'ارسال پاسخ',
       cancelAction: 'انصراف',
-      done: 'پاسخ پیام با موفقیت ارسال شد (نمونه).',
+      done: 'پاسخ پیام با موفقیت ارسال شد.',
       fields: [
         { name: 'reply', label: 'متن پاسخ', placeholder: 'متن پاسخ خود را بنویسید...', type: 'textarea', required: true },
       ],
-      onConfirm: async () => {
+      onConfirm: async (values) => {
+        const text = String(values?.reply ?? '').trim()
         if (!isMockMode) {
-          const res = await portalApi.teacher.markMessageRead(msg.id)
-          if (res.ok) setTeacherMessages((items) => items.map((m) => (m.id === msg.id ? { ...m, ...res.item } : m)))
-        } else {
-          setTeacherMessages((items) => items.map((m) => (m.id === msg.id ? { ...m, read: true } : m)))
+          const res = await portalApi.teacher.replyMessage(msg.id, { body: text })
+          if (!res.ok) return { ok: false, message: res.message }
+          setTeacherMessages((items) => items.map((m) => (m.id === msg.id ? { ...m, ...res.item } : m)))
+          return
         }
+        setTeacherMessages((items) =>
+          items.map((m) =>
+            m.id === msg.id
+              ? {
+                  ...m,
+                  read: true,
+                  replies: [
+                    ...(Array.isArray(m.replies) ? m.replies : []),
+                    { id: `rep-${Date.now()}`, author: 'دبیر', body: text, date: 'امروز' },
+                  ],
+                }
+              : m,
+          ),
+        )
       },
     })
   }
@@ -1087,6 +1233,138 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     })
   }
 
+  const deleteAdminStudent = (student) => {
+    openModal({
+      title: 'حذف دانش‌آموز',
+      desc: `آیا از حذف «${student.name}» مطمئن هستید؟ رکوردهای حضور و غیاب مرتبط نیز حذف می‌شوند و این کار قابل بازگشت نیست.`,
+      action: 'حذف دانش‌آموز',
+      cancelAction: 'انصراف',
+      danger: true,
+      done: 'دانش‌آموز حذف شد.',
+      onConfirm: async () => {
+        if (!isMockMode) {
+          const res = await portalApi.admin.deleteStudent(student.id)
+          if (!res.ok) return { ok: false, message: res.message }
+          setAdminStudents((items) => items.filter((s) => s.id !== student.id))
+          return
+        }
+        setAdminStudents((items) => items.filter((s) => s.id !== student.id))
+      },
+    })
+  }
+
+  const deleteAdminClass = (cls) => {
+    openModal({
+      title: 'حذف کلاس',
+      desc: `آیا از حذف کلاس «${cls.name}» مطمئن هستید؟ این کار قابل بازگشت نیست.`,
+      action: 'حذف کلاس',
+      cancelAction: 'انصراف',
+      danger: true,
+      done: 'کلاس حذف شد.',
+      onConfirm: async () => {
+        if (!isMockMode) {
+          const res = await portalApi.admin.deleteClass(cls.id)
+          if (!res.ok) return { ok: false, message: res.message }
+          setAdminClasses((items) => items.filter((c) => c.id !== cls.id))
+          return
+        }
+        setAdminClasses((items) => items.filter((c) => c.id !== cls.id))
+      },
+    })
+  }
+
+  const deleteAdminAnnouncement = (announcement) => {
+    openModal({
+      title: 'حذف اعلان',
+      desc: `آیا از حذف اعلان «${announcement.title}» مطمئن هستید؟ پیام‌های تحویل‌شده مرتبط نیز حذف می‌شوند.`,
+      action: 'حذف اعلان',
+      cancelAction: 'انصراف',
+      danger: true,
+      done: 'اعلان حذف شد.',
+      onConfirm: async () => {
+        if (!isMockMode) {
+          const res = await portalApi.admin.deleteAnnouncement(announcement.id)
+          if (!res.ok) return { ok: false, message: res.message }
+          setAdminAnnouncements((items) => items.filter((a) => a.id !== announcement.id))
+          return
+        }
+        setAdminAnnouncements((items) => items.filter((a) => a.id !== announcement.id))
+      },
+    })
+  }
+
+  const refreshAdminReport = async (report) => {
+    if (!isMockMode) {
+      const res = await portalApi.admin.refreshReport(report.id)
+      if (!res.ok) {
+        notify(res.message || 'به‌روزرسانی گزارش ناموفق بود.')
+        return
+      }
+      setAdminReports((items) => items.map((r) => (r.id === report.id ? { ...r, ...res.item } : r)))
+    }
+    notify('گزارش با آخرین اطلاعات به‌روزرسانی شد.')
+  }
+
+  const editPortalProfile = () => {
+    openModal({
+      title: 'ویرایش پروفایل',
+      desc: 'نام نمایشی و شماره تماس حساب خود را ویرایش کنید.',
+      action: 'ذخیره تغییرات',
+      done: 'اطلاعات پروفایل به‌روزرسانی شد.',
+      fields: [
+        {
+          name: 'displayName',
+          label: 'نام نمایشی',
+          placeholder: 'نام و نام خانوادگی',
+          required: true,
+          initialValue: portalProfile.name || '',
+          validate: (value) => (value.trim().length < 2 ? 'نام نمایشی باید حداقل ۲ نویسه باشد.' : ''),
+        },
+        {
+          name: 'phone',
+          label: 'شماره تماس',
+          placeholder: 'مثلاً 09123456789',
+          required: false,
+          initialValue: portalProfile.phone === '—' ? '' : portalProfile.phone || '',
+        },
+      ],
+      onConfirm: async (values) => {
+        if (!isMockMode) {
+          const res = await portalApi.updateProfile({ displayName: values.displayName, phone: values.phone || '' })
+          if (!res.ok) return { ok: false, message: res.message }
+          setPortalProfile((prev) => ({ ...prev, ...res.profile }))
+          if (role === 'admin') {
+            setAdminUsers((items) =>
+              items.map((u) => (u.username === res.profile.username ? { ...u, displayName: res.profile.name } : u)),
+            )
+          }
+          return
+        }
+        setPortalProfile((prev) => ({ ...prev, name: values.displayName, phone: values.phone || '—' }))
+        if (role === 'admin') {
+          setAdminUsers((items) =>
+            items.map((u) => (u.username === portalProfile.username ? { ...u, displayName: values.displayName } : u)),
+          )
+        }
+      },
+    })
+  }
+
+  const savePortalSettings = async () => {
+    if (!isMockMode) {
+      const res = await portalApi.updateSettings({
+        notifications: portalSettings.notifications !== false,
+        summary: portalSettings.summary !== false,
+      })
+      if (!res.ok) {
+        notify(res.message || 'ذخیره تنظیمات ناموفق بود.')
+        return
+      }
+      if (res.settings) setPortalSettings(res.settings)
+    }
+    notify('تنظیمات پنل ذخیره شد.')
+  }
+
   const adminActiveStudentsCount = adminStudents.filter((s) => s.status === 'active').length
   const adminDraftAnnouncementsCount = adminAnnouncements.filter((a) => a.status === 'draft').length
   const adminReadyReportsCount = adminReports.filter((r) => r.status === 'ready').length
@@ -1165,12 +1443,83 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   })
 
   const adminActiveUsersCount = adminUsers.filter((u) => u.active !== false).length
-
-  const profileInfo = role === 'admin'
-    ? { name: 'مدیر مدرسه (نمونه)', roleLabel: 'مدیر', id: 'ADM-1024', contact: 'admin@school.local', org: 'دبیرستان نمونه' }
-    : role === 'teacher'
-      ? { name: 'دبیر گرامی (نمونه)', roleLabel: 'دبیر', id: 'TCH-2048', contact: 'teacher@school.local', org: 'گروه آموزشی علوم' }
-      : { name: 'دانش‌آموز (نمونه)', roleLabel: 'دانش‌آموز', id: 'STD-4096', contact: 'student@school.local', org: 'کلاس هشتم پویش' }
+  const adminActiveClassesCount = adminClasses.filter((c) => c.status === 'active').length
+  const adminSentAnnouncementsCount = adminAnnouncements.filter((a) => a.status === 'sent').length
+  const todayScheduleItems = (portalSchedule.find((row) => row.day === getTodayFaDayName())?.items || []).filter(
+    (item) => item !== 'کلاسی ندارید',
+  )
+  const todayClassesCount = todayScheduleItems.length
+  const studentOpenHomeworkCount = studentHomework.filter((hw) => hw.status !== 'submitted').length
+  const studentAttendancePct = studentAttendance.length
+    ? Math.round(
+        (studentAttendance.filter((a) => a.status === 'present' || a.status === 'late').length /
+          studentAttendance.length) *
+          100,
+      )
+    : null
+  const cardMeta = isAdmin
+    ? {
+        'مدیریت دانش‌آموزان': `${toFaDigits(adminActiveStudentsCount)} دانش‌آموز فعال`,
+        'مدیریت کلاس‌ها': `${toFaDigits(adminActiveClassesCount)} کلاس فعال`,
+        'گزارش‌گیری عملکرد': `${toFaDigits(adminReadyReportsCount)} گزارش آماده`,
+        'ارسال اعلان': `${toFaDigits(adminSentAnnouncementsCount)} اعلان ارسال‌شده`,
+        'مدیریت کاربران': `${toFaDigits(adminUsers.length)} کاربر`,
+      }
+    : isTeacher
+      ? {
+          'برنامه هفتگی': `${toFaDigits(todayClassesCount)} کلاس امروز`,
+          'ثبت حضور و غیاب': teacherAttendanceMeta.className || 'کلاس',
+          'ثبت نمرات': `${toFaDigits(teacherPendingGradesCount)} مورد در انتظار`,
+          'تکالیف و محتوا': `${toFaDigits(teacherActiveHomeworkCount)} تکلیف فعال`,
+          'ارتباط با اولیا و مدیر': `${toFaDigits(teacherUnreadMessagesCount)} پیام جدید`,
+        }
+      : {
+          'برنامه هفتگی': `${toFaDigits(todayClassesCount)} کلاس امروز`,
+          'تکالیف و پروژه‌ها': `${toFaDigits(studentOpenHomeworkCount)} تکلیف باز`,
+          'کارنامه و نمرات': studentGrades.length ? `میانگین: ${toFaDigits(studentAverage)}` : 'بدون نمره',
+          'حضور و غیاب': studentAttendancePct === null ? 'بدون رکورد' : `حضور: ${toFaDigits(studentAttendancePct)}٪`,
+          'اعلان‌ها و پیام‌ها': `${toFaDigits(unreadMessagesCount)} پیام جدید`,
+        }
+  const cards = (isAdmin ? adminCards : isTeacher ? teacherCards : studentCards)
+    .filter((card) => isMockMode || !['تقویم آموزشی', 'کنترل نمرات', 'گزارش عملکرد کلاس'].includes(card.title))
+    .map((card) => ({ ...card, meta: cardMeta[card.title] || card.meta }))
+  const stats = isAdmin
+    ? [
+        ['دانش‌آموزان فعال', toFaDigits(adminActiveStudentsCount)],
+        ['کلاس‌های فعال', toFaDigits(adminActiveClassesCount)],
+        ['اعلان‌های ارسال‌شده', toFaDigits(adminSentAnnouncementsCount)],
+        ['کاربران فعال', toFaDigits(adminActiveUsersCount)],
+      ]
+    : isTeacher
+      ? [
+          ['کلاس‌های امروز', toFaDigits(todayClassesCount)],
+          ['دانش‌آموزان تحت آموزش', toFaDigits(teacherStudents.length)],
+          ['تکالیف فعال', toFaDigits(teacherActiveHomeworkCount)],
+          ['پیام‌های جدید', toFaDigits(teacherUnreadMessagesCount)],
+        ]
+      : [
+          ['میانگین نمرات', studentGrades.length ? toFaDigits(studentAverage) : '—'],
+          ['تکالیف باز', toFaDigits(studentOpenHomeworkCount)],
+          ['جلسات امروز', toFaDigits(todayClassesCount)],
+          ['پیام‌های جدید', toFaDigits(unreadMessagesCount)],
+        ]
+  const heroSummary = isAdmin
+    ? [
+        { label: 'دانش‌آموزان فعال', value: `${toFaDigits(adminActiveStudentsCount)} نفر` },
+        { label: 'کلاس‌های فعال', value: `${toFaDigits(adminActiveClassesCount)} کلاس` },
+        { label: 'اعلان‌های ارسال‌شده', value: `${toFaDigits(adminSentAnnouncementsCount)} اعلان` },
+      ]
+    : isTeacher
+      ? [
+          { label: 'کلاس‌های امروز', value: `${toFaDigits(todayClassesCount)} جلسه` },
+          { label: 'تکالیف فعال', value: `${toFaDigits(teacherActiveHomeworkCount)} مورد` },
+          { label: 'پیام‌های جدید', value: `${toFaDigits(teacherUnreadMessagesCount)} پیام` },
+        ]
+      : [
+          { label: 'کلاس‌های امروز', value: `${toFaDigits(todayClassesCount)} جلسه` },
+          { label: 'تکالیف باز', value: `${toFaDigits(studentOpenHomeworkCount)} مورد` },
+          { label: 'اعلان جدید', value: `${toFaDigits(unreadMessagesCount)} پیام` },
+        ]
 
   const notify = (message) => {
     setToast(message)
@@ -1439,12 +1788,28 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
           return
         }
         const d = res.data || {}
+        if (d.profile) setPortalProfile((prev) => ({ ...prev, ...d.profile }))
+        if (d.settings) {
+          setPortalSettings({
+            notifications: d.settings.notifications !== false,
+            summary: d.settings.summary !== false,
+          })
+        }
+        if (Array.isArray(d.schedule)) setPortalSchedule(d.schedule)
         if (res.role === 'student') {
           if (Array.isArray(d.homework)) setStudentHomework(d.homework)
           if (Array.isArray(d.grades)) setStudentGrades(d.grades)
           if (Array.isArray(d.messages)) setStudentMessages(d.messages)
+          if (Array.isArray(d.attendance)) setStudentAttendance(d.attendance)
         } else if (res.role === 'teacher') {
+          if (Array.isArray(d.students)) setTeacherStudents(d.students)
           if (Array.isArray(d.attendance?.students)) setTeacherAttendance(d.attendance.students)
+          if (d.attendance?.className || d.attendance?.date) {
+            setTeacherAttendanceMeta((prev) => ({
+              className: d.attendance.className || prev.className,
+              date: d.attendance.date || prev.date,
+            }))
+          }
           if (Array.isArray(d.grades)) setTeacherGrades(d.grades)
           if (Array.isArray(d.homework)) setTeacherHomework(d.homework)
           if (Array.isArray(d.messages)) setTeacherMessages(d.messages)
@@ -1518,7 +1883,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       </header>
 
       <main id="portal-main">
-        <HeroSlider key={role} role={role} onNotify={notify} onNavigate={scrollToId} />
+        <HeroSlider key={role} role={role} onNotify={notify} onNavigate={scrollToId} summary={heroSummary} />
 
         <nav className="portal-section-nav" aria-label="بخش‌های پنل">
           <div className="container">
@@ -1599,8 +1964,22 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                         className="portal-card-btn"
                         onClick={() => {
                           if (card.title === 'برنامه هفتگی') {
-                            openModal(scheduleModal)
+                            openModal({ ...scheduleModal, schedule: portalSchedule })
                             return
+                          }
+                          if (role === 'student') {
+                            const studentSections = {
+                              'تکالیف و پروژه‌ها': 'homework',
+                              'کارنامه و نمرات': 'grades',
+                              'حضور و غیاب': 'attendance',
+                              'اعلان‌ها و پیام‌ها': 'messages',
+                            }
+                            const targetSection = studentSections[card.title]
+                            if (targetSection) {
+                              setActiveSection(targetSection)
+                              notify(`بخش «${card.title}» باز شد.`)
+                              return
+                            }
                           }
                           if (role === 'teacher') {
                             const sectionByTitle = {
@@ -1652,14 +2031,16 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                     <h2 style={{ fontSize: '1.5rem' }}>{panelTitle}</h2>
                     <p>{panelDesc}</p>
                   </div>
-                  <div className="portal-stats-grid">
-                    {stats.map(([label, value]) => (
-                      <div key={label} className="portal-stat-card">
-                        <span>{label}</span>
-                        <strong>{value}</strong>
-                      </div>
-                    ))}
-                  </div>
+                  {portalSettings.summary !== false && (
+                    <div className="portal-stats-grid">
+                      {stats.map(([label, value]) => (
+                        <div key={label} className="portal-stat-card">
+                          <span>{label}</span>
+                          <strong>{value}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <aside className="card portal-panel-side">
                   <h3>دسترسی سریع</h3>
@@ -1675,7 +2056,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                               notify(item.done || `بخش «${item.title}» باز شد.`)
                               return
                             }
-                            openModal(item)
+                            openModal(item.schedule ? { ...item, schedule: portalSchedule } : item)
                           }}
                           title={`اجرای/نمایش «${item.title}»`}
                           aria-label={item.title}
@@ -1703,15 +2084,15 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                 <h2>{role === 'admin' ? 'نمای کلی برنامه آموزشی' : 'برنامه کلاس‌های هفته'}</h2>
                 <p>
                   {role === 'admin'
-                    ? 'نمای کلی برنامه کلاس‌ها و زنگ‌های مدرسه (نمونه).'
+                    ? 'نمای کلی برنامه کلاس‌ها و زنگ‌های مدرسه.'
                     : role === 'teacher'
-                      ? 'برنامه تدریس و کلاس‌های هفته (نمونه).'
+                      ? 'برنامه تدریس و کلاس‌های هفته.'
                       : 'برنامه هفتگی کلاس‌های شما به‌صورت روزانه.'}
                 </p>
               </div>
               <div className="card portal-schedule-page">
                 <div className="portal-schedule-list portal-schedule-list-page" role="table" aria-label="برنامه هفتگی">
-                  {weeklySchedule.map((row) => (
+                  {portalSchedule.map((row) => (
                     <div key={row.day} className="portal-schedule-col" role="column">
                       <strong className="portal-schedule-day">{row.day}</strong>
                       <div className="portal-schedule-items">
@@ -1738,7 +2119,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
               <div className="section-head">
                 <span className="eyebrow">تکالیف و پروژه‌ها</span>
                 <h2>تکالیف من</h2>
-                <p>وضعیت تکالیف، موعد تحویل و امکان ثبت ارسال (نمونه) را از این بخش دنبال کنید.</p>
+                <p>وضعیت تکالیف، موعد تحویل و امکان ثبت ارسال را از این بخش دنبال کنید.</p>
               </div>
               <div className="portal-mini-stats">
                 <div className="portal-mini-stat card"><span>کل تکالیف</span><strong>{studentHomework.length}</strong></div>
@@ -1780,7 +2161,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                             className="btn btn-primary"
                             onClick={() => submitHomework(hw.id)}
                             disabled={hw.status === 'submitted'}
-                            title={hw.status === 'submitted' ? 'این تکلیف قبلاً ارسال شده است' : 'ثبت ارسال تکلیف (نمونه)'}
+                            title={hw.status === 'submitted' ? 'این تکلیف قبلاً ارسال شده است' : 'ثبت ارسال تکلیف'}
                           >
                             {hw.status === 'submitted' ? 'ارسال شده' : 'ثبت ارسال'}
                           </button>
@@ -1815,10 +2196,10 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
               <div className="section-head">
                 <span className="eyebrow">کارنامه و نمرات</span>
                 <h2>نمرات و ارزیابی‌ها</h2>
-                <p>خلاصه نمرات ثبت‌شده و وضعیت عملکرد تحصیلی (نمونه).</p>
+                <p>خلاصه نمرات ثبت‌شده و وضعیت عملکرد تحصیلی.</p>
               </div>
               <div className="portal-mini-stats">
-                <div className="portal-mini-stat card"><span>میانگین نمونه</span><strong>{studentAverage}</strong></div>
+                <div className="portal-mini-stat card"><span>میانگین نمرات</span><strong>{studentGrades.length ? studentAverage : '—'}</strong></div>
                 <div className="portal-mini-stat card"><span>تعداد ارزیابی‌ها</span><strong>{studentGrades.length}</strong></div>
                 <div className="portal-mini-stat card"><span>وضعیت کلی</span><strong>رو به پیشرفت</strong></div>
               </div>
@@ -1925,19 +2306,72 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
           </section>
         )}
 
-        {activeSection === 'attendance' && (
+        {activeSection === 'attendance' && !isTeacher && (
+          <section className="section portal-section">
+            <div className="container">
+              <div className="section-head">
+                <span className="eyebrow">حضور و غیاب</span>
+                <h2>حضور و غیاب من</h2>
+                <p>رکوردهای حضور، تأخیر و غیبت ثبت‌شده برای شما.</p>
+              </div>
+              <div className="portal-mini-stats">
+                <div className="portal-mini-stat card"><span>حاضر</span><strong>{studentAttendance.filter((a) => a.status === 'present').length}</strong></div>
+                <div className="portal-mini-stat card"><span>تأخیر</span><strong>{studentAttendance.filter((a) => a.status === 'late').length}</strong></div>
+                <div className="portal-mini-stat card"><span>غایب</span><strong>{studentAttendance.filter((a) => a.status === 'absent').length}</strong></div>
+              </div>
+              {studentAttendance.length ? (
+                <div className="card portal-table-card">
+                  <div className="portal-table-wrap">
+                    <table className="portal-table">
+                      <thead>
+                        <tr>
+                          <th>تاریخ</th>
+                          <th>کلاس</th>
+                          <th>وضعیت</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {studentAttendance.map((a) => (
+                          <tr key={a.id}>
+                            <td>{a.date}</td>
+                            <td>{a.className}</td>
+                            <td>
+                              <span className={`portal-badge-status ${a.status === 'present' ? 'good' : a.status === 'late' ? 'warn' : 'danger'}`}>
+                                {attendanceStatusLabel[a.status]}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+                <div className="card portal-empty-state" role="status">
+                  <strong>رکورد حضور و غیابی ثبت نشده است</strong>
+                  <p>رکوردهای ثبت‌شده توسط دبیر در این بخش نمایش داده می‌شوند.</p>
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {activeSection === 'attendance' && isTeacher && (
           <section className="section portal-section">
             <div className="container">
               <div className="section-head">
                 <span className="eyebrow">حضور و غیاب</span>
                 <h2>ثبت حضور و غیاب کلاس</h2>
-                <p>وضعیت حضور دانش‌آموزان کلاس امروز را ثبت و بررسی کنید (نمونه). برای تغییر وضعیت روی دکمه وضعیت هر دانش‌آموز کلیک کنید.</p>
+                <p>وضعیت حضور دانش‌آموزان کلاس را ثبت و بررسی کنید. برای تغییر وضعیت روی دکمه وضعیت هر دانش‌آموز کلیک کنید.</p>
               </div>
               <div className="portal-mini-stats">
                 <div className="portal-mini-stat card"><span>حاضر</span><strong>{attendanceSummary.present}</strong></div>
                 <div className="portal-mini-stat card"><span>تأخیر</span><strong>{attendanceSummary.late}</strong></div>
                 <div className="portal-mini-stat card"><span>غایب</span><strong>{attendanceSummary.absent}</strong></div>
               </div>
+              <p className="portal-item-meta" style={{ marginBottom: '.75rem' }}>
+                کلاس: {teacherAttendanceMeta.className} • تاریخ: {teacherAttendanceMeta.date}
+              </p>
               {teacherAttendance.length ? (
                 <div className="card portal-table-card">
                   <div className="portal-table-wrap">
@@ -1954,7 +2388,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                         {teacherAttendance.map((s) => (
                           <tr key={s.id}>
                             <td>{s.name}</td>
-                            <td>هشتم پویش</td>
+                            <td>{teacherAttendanceMeta.className}</td>
                             <td>
                               <span className={`portal-badge-status ${s.status === 'present' ? 'good' : s.status === 'late' ? 'warn' : 'danger'}`}>
                                 {attendanceStatusLabel[s.status]}
@@ -1990,12 +2424,17 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
               <div className="section-head">
                 <span className="eyebrow">ثبت نمره</span>
                 <h2>ثبت و مدیریت نمرات</h2>
-                <p>نمرات آزمون‌ها و ارزیابی‌های کلاسی را ثبت یا ویرایش کنید (نمونه).</p>
+                <p>نمرات آزمون‌ها و ارزیابی‌های کلاسی را ثبت یا ویرایش کنید.</p>
               </div>
               <div className="portal-mini-stats">
                 <div className="portal-mini-stat card"><span>کل رکوردها</span><strong>{teacherGrades.length}</strong></div>
                 <div className="portal-mini-stat card"><span>در انتظار ثبت نمره</span><strong>{teacherPendingGradesCount}</strong></div>
                 <div className="portal-mini-stat card"><span>ثبت‌شده</span><strong>{teacherGrades.length - teacherPendingGradesCount}</strong></div>
+              </div>
+              <div className="portal-section-toolbar">
+                <button type="button" className="btn btn-primary" onClick={addTeacherGrade} disabled={!teacherStudents.length}>
+                  ثبت نمره جدید
+                </button>
               </div>
               <div className="portal-toolbar">
                 <input className="portal-input" type="search" aria-label="جستجو در نمرات" placeholder="جستجو (دانش‌آموز، ارزیابی، کلاس)..." value={teacherGradesQuery} onChange={(e) => setTeacherGradesQuery(e.target.value)} />
@@ -2061,7 +2500,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
               <div className="section-head">
                 <span className="eyebrow">تکالیف و محتوا</span>
                 <h2>مدیریت تکالیف و محتوای آموزشی</h2>
-                <p>تکالیف، فایل‌ها و محتوای درسی کلاس‌ها را مدیریت کنید (نمونه).</p>
+                <p>تکالیف، فایل‌ها و محتوای درسی کلاس‌ها را مدیریت کنید.</p>
               </div>
               <div className="portal-mini-stats">
                 <div className="portal-mini-stat card"><span>کل موارد</span><strong>{teacherHomework.length}</strong></div>
@@ -2140,7 +2579,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
               <div className="section-head">
                 <span className="eyebrow">پیام‌ها</span>
                 <h2>پیام‌ها و ارتباطات آموزشی</h2>
-                <p>پیام‌های مدیر، معاون و اولیا را مشاهده و پاسخ دهید (نمونه).</p>
+                <p>پیام‌های مدیر، معاون و اولیا را مشاهده و پاسخ دهید.</p>
               </div>
               <div className="portal-mini-stats">
                 <div className="portal-mini-stat card"><span>کل پیام‌ها</span><strong>{teacherMessages.length}</strong></div>
@@ -2162,6 +2601,15 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                           </div>
                           <p className="portal-item-meta">{msg.from} • {msg.date}</p>
                           <p className="portal-item-note">{msg.body}</p>
+                          {Array.isArray(msg.replies) && msg.replies.length > 0 && (
+                            <div className="portal-message-replies">
+                              {msg.replies.map((reply) => (
+                                <p key={reply.id} className="portal-item-note">
+                                  <strong>پاسخ {reply.author}:</strong> {reply.body} <span>({reply.date})</span>
+                                </p>
+                              ))}
+                            </div>
+                          )}
                         </div>
                         <div className="portal-list-actions">
                           <button type="button" className="btn btn-secondary" onClick={() => openTeacherMessage(msg)}>مشاهده</button>
@@ -2197,7 +2645,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
               <div className="section-head">
                 <span className="eyebrow">مدیریت دانش‌آموزان</span>
                 <h2>دانش‌آموزان مدرسه</h2>
-                <p>مشاهده، ثبت و ویرایش اطلاعات پایه دانش‌آموزان (نمونه).</p>
+                <p>مشاهده، ثبت، ویرایش و حذف اطلاعات پایه دانش‌آموزان.</p>
               </div>
               <div className="portal-mini-stats">
                 <div className="portal-mini-stat card"><span>کل دانش‌آموزان</span><strong>{adminStudents.length}</strong></div>
@@ -2253,6 +2701,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                                     جزئیات
                                   </button>
                                   <button type="button" className="btn btn-secondary" onClick={() => editAdminStudent(s)}>ویرایش</button>
+                                  <button type="button" className="btn btn-secondary portal-danger-btn" onClick={() => deleteAdminStudent(s)}>حذف</button>
                                 </div>
                               </td>
                             </tr>
@@ -2422,7 +2871,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
               <div className="section-head">
                 <span className="eyebrow">مدیریت کلاس‌ها</span>
                 <h2>کلاس‌ها و برنامه‌ریزی</h2>
-                <p>مدیریت کلاس‌ها، ظرفیت، معلم مسئول و برنامه کلی (نمونه).</p>
+                <p>مدیریت کلاس‌ها، ظرفیت، معلم مسئول و برنامه کلی.</p>
               </div>
               <div className="portal-mini-stats">
                 <div className="portal-mini-stat card"><span>کل کلاس‌ها</span><strong>{adminClasses.length}</strong></div>
@@ -2457,6 +2906,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                             جزئیات
                           </button>
                           <button type="button" className="btn btn-primary" onClick={() => editAdminClass(cls)}>ویرایش</button>
+                          <button type="button" className="btn btn-secondary portal-danger-btn" onClick={() => deleteAdminClass(cls)}>حذف</button>
                         </div>
                       </article>
                     ))}
@@ -2491,7 +2941,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
               <div className="section-head">
                 <span className="eyebrow">اعلان‌ها</span>
                 <h2>مدیریت اعلان‌ها و اطلاع‌رسانی</h2>
-                <p>ایجاد، بررسی و ارسال اعلان‌های مدرسه (نمونه).</p>
+                <p>ایجاد، بررسی و ارسال اعلان‌های مدرسه.</p>
               </div>
               <div className="portal-mini-stats">
                 <div className="portal-mini-stat card"><span>کل اعلان‌ها</span><strong>{adminAnnouncements.length}</strong></div>
@@ -2529,6 +2979,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                           ) : (
                             <button type="button" className="btn btn-primary" disabled>ارسال شده</button>
                           )}
+                          <button type="button" className="btn btn-secondary portal-danger-btn" onClick={() => deleteAdminAnnouncement(a)}>حذف</button>
                         </div>
                       </article>
                     ))}
@@ -2563,7 +3014,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
               <div className="section-head">
                 <span className="eyebrow">گزارش‌ها</span>
                 <h2>گزارش‌گیری و بررسی عملکرد</h2>
-                <p>گزارش‌های مدیریتی، آموزشی و حضور و غیاب را مشاهده کنید (نمونه).</p>
+                <p>گزارش‌های مدیریتی، آموزشی و حضور و غیاب را مشاهده کنید.</p>
               </div>
               <div className="portal-mini-stats">
                 <div className="portal-mini-stat card"><span>کل گزارش‌ها</span><strong>{adminReports.length}</strong></div>
@@ -2592,13 +3043,11 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                           <p className="portal-item-note">{r.summary}</p>
                         </div>
                         <div className="portal-list-actions">
-                          <button type="button" className="btn btn-secondary" onClick={() => openAdminReport(r)}>مشاهده جزئیات</button>
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            onClick={() => notify(r.status === 'ready' ? 'گزارش آماده مشاهده/دریافت است (نمونه).' : 'گزارش هنوز در حال تهیه است (نمونه).')}
-                          >
-                            {r.status === 'ready' ? 'مشاهده گزارش' : 'در حال تهیه'}
+                          <button type="button" className="btn btn-secondary" onClick={() => refreshAdminReport(r)}>
+                            به‌روزرسانی
+                          </button>
+                          <button type="button" className="btn btn-primary" onClick={() => openAdminReport(r)}>
+                            مشاهده گزارش
                           </button>
                         </div>
                       </article>
@@ -2630,39 +3079,49 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
             <div className="container">
               <div className="section-head">
                 <span className="eyebrow">پروفایل و تنظیمات</span>
-                <h2>اطلاعات حساب و تنظیمات (نمونه)</h2>
-                <p>مدیریت اطلاعات نمایشی حساب و تنظیمات پایه پنل. این بخش فعلاً نمونه است و پس از اتصال بک‌اند کامل می‌شود.</p>
+                <h2>اطلاعات حساب و تنظیمات</h2>
+                <p>مدیریت اطلاعات نمایشی حساب و تنظیمات پایه پنل.</p>
               </div>
               <div className="portal-profile-grid">
                 <div className="card portal-profile-card">
                   <h3>اطلاعات حساب</h3>
                   <div className="portal-profile-list">
-                    <div className="portal-profile-row"><span>نام نمایشی</span><strong>{profileInfo.name}</strong></div>
-                    <div className="portal-profile-row"><span>نقش</span><strong>{profileInfo.roleLabel}</strong></div>
-                    <div className="portal-profile-row"><span>شناسه کاربری</span><strong>{profileInfo.id}</strong></div>
-                    <div className="portal-profile-row"><span>تماس/ایمیل</span><strong>{profileInfo.contact}</strong></div>
-                    <div className="portal-profile-row"><span>بخش/واحد</span><strong>{profileInfo.org}</strong></div>
+                    <div className="portal-profile-row"><span>نام نمایشی</span><strong>{portalProfile.name || '—'}</strong></div>
+                    <div className="portal-profile-row"><span>نقش</span><strong>{portalProfile.roleTitle || '—'}</strong></div>
+                    <div className="portal-profile-row"><span>نام کاربری</span><strong>{portalProfile.username || '—'}</strong></div>
+                    <div className="portal-profile-row"><span>شماره تماس</span><strong>{portalProfile.phone || '—'}</strong></div>
+                    <div className="portal-profile-row"><span>بخش/واحد</span><strong>{portalProfile.org || portalProfile.className || '—'}</strong></div>
                   </div>
                 </div>
                 <div className="card portal-profile-card">
-                  <h3>تنظیمات پنل (نمونه)</h3>
+                  <h3>تنظیمات پنل</h3>
                   <div className="portal-settings-list">
                     <div className="portal-setting-item">
                       <div><span>اعلان‌های مهم</span><small>دریافت اعلان‌های مربوط به فعالیت‌های پنل</small></div>
-                      <span className="portal-setting-badge">فعال</span>
+                      <button
+                        type="button"
+                        className="portal-setting-badge"
+                        aria-pressed={portalSettings.notifications !== false}
+                        onClick={() => setPortalSettings((prev) => ({ ...prev, notifications: prev.notifications === false }))}
+                      >
+                        {portalSettings.notifications !== false ? 'فعال' : 'غیرفعال'}
+                      </button>
                     </div>
                     <div className="portal-setting-item">
                       <div><span>نمایش خلاصه وضعیت</span><small>نمایش کارت‌های خلاصه در داشبورد</small></div>
-                      <span className="portal-setting-badge">فعال</span>
-                    </div>
-                    <div className="portal-setting-item">
-                      <div><span>حالت نمایش موبایل</span><small>بهینه‌سازی خودکار برای صفحه‌های کوچک</small></div>
-                      <span className="portal-setting-badge">خودکار</span>
+                      <button
+                        type="button"
+                        className="portal-setting-badge"
+                        aria-pressed={portalSettings.summary !== false}
+                        onClick={() => setPortalSettings((prev) => ({ ...prev, summary: prev.summary === false }))}
+                      >
+                        {portalSettings.summary !== false ? 'فعال' : 'غیرفعال'}
+                      </button>
                     </div>
                   </div>
                   <div style={{ marginTop: '.9rem', display: 'flex', gap: '.5rem', flexWrap: 'wrap' }}>
-                    <button type="button" className="btn btn-primary" onClick={() => notify('ویرایش پروفایل در نسخه بعدی فعال می‌شود (نمونه).')}>ویرایش پروفایل</button>
-                    <button type="button" className="btn btn-secondary" onClick={() => notify('تنظیمات ذخیره شد (نمونه).')}>ذخیره تنظیمات</button>
+                    <button type="button" className="btn btn-primary" onClick={editPortalProfile}>ویرایش پروفایل</button>
+                    <button type="button" className="btn btn-secondary" onClick={savePortalSettings}>ذخیره تنظیمات</button>
                   </div>
                 </div>
               </div>

@@ -4,6 +4,18 @@ import { db, DB_FILE } from './db.js'
 const SALT_ROUNDS = 10
 export const VALID_ROLES = ['student', 'teacher', 'admin']
 
+function parseSettings(raw) {
+  try {
+    const parsed = JSON.parse(raw || '{}')
+    return {
+      notifications: parsed.notifications !== false,
+      summary: parsed.summary !== false,
+    }
+  } catch {
+    return { notifications: true, summary: true }
+  }
+}
+
 function rowToUser(row) {
   if (!row) return null
   return {
@@ -14,6 +26,8 @@ function rowToUser(row) {
     role: row.role,
     displayName: row.display_name,
     className: row.class_name || '',
+    phone: row.phone || '',
+    settings: parseSettings(row.settings),
     active: row.active !== 0,
     createdAt: row.created_at,
   }
@@ -41,6 +55,61 @@ export async function verifyPassword(user, password) {
   return bcrypt.compare(String(password || ''), user?.passwordHash || DUMMY_HASH)
 }
 
+// Keep the students roster, grades and attendance linked to a student account.
+// This is what makes a newly-created student account immediately visible to
+// teachers and makes previously-entered grades show up in the student panel.
+function linkStudentRecords(user) {
+  const key = user.usernameKey
+  if (!key) return
+  let roster = db.prepare('SELECT * FROM students WHERE username = ?').get(key)
+  if (!roster) {
+    roster = db
+      .prepare(
+        `SELECT * FROM students
+         WHERE username = '' AND name = ? AND (? = '' OR class_name = ?)
+         ORDER BY CASE WHEN class_name = ? THEN 0 ELSE 1 END, seq ASC
+         LIMIT 1`,
+      )
+      .get(user.displayName, user.className, user.className, user.className)
+    if (roster) {
+      db.prepare('UPDATE students SET username = ? WHERE id = ?').run(key, roster.id)
+    } else {
+      const id = `st-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+      db.prepare(
+        `INSERT INTO students (id, name, class_name, average, status, contact, username)
+         VALUES (?, ?, ?, '—', 'active', ?, ?)`,
+      ).run(id, user.displayName, user.className || '', user.phone || '—', key)
+      roster = db.prepare('SELECT * FROM students WHERE id = ?').get(id)
+    }
+  }
+
+  // If the account had no class but the roster row does, adopt it.
+  if (!user.className && roster.class_name) {
+    db.prepare('UPDATE users SET class_name = ? WHERE username_key = ?').run(roster.class_name, key)
+    user.className = roster.class_name
+  }
+
+  const className = user.className || roster.class_name || ''
+  db.prepare('UPDATE students SET name = ?, class_name = ? WHERE id = ?').run(
+    user.displayName,
+    className,
+    roster.id,
+  )
+
+  // Attach previously-unlinked grades/attendance rows that belong to this student.
+  db.prepare(
+    `UPDATE grades SET student_username = ?
+     WHERE student_username = '' AND student_name = ? AND (? = '' OR class_name = ?)`,
+  ).run(key, roster.name, className, className)
+  db.prepare(
+    `UPDATE attendance SET student_username = ?
+     WHERE student_username = '' AND student_name = ? AND (? = '' OR class_name = ?)`,
+  ).run(key, roster.name, className, className)
+  // Any straight username matches should follow the current display name.
+  db.prepare('UPDATE attendance SET student_name = ? WHERE student_username = ?').run(user.displayName, key)
+  db.prepare('UPDATE grades SET student_name = ? WHERE student_username = ?').run(user.displayName, key)
+}
+
 export async function registerUser({ username, password, role, displayName, className }) {
   const trimmed = String(username || '').trim()
   const key = normalizeUsername(trimmed)
@@ -61,6 +130,8 @@ export async function registerUser({ username, password, role, displayName, clas
     role,
     displayName: String(displayName || '').trim() || trimmed,
     className: String(className || '').trim().slice(0, 80),
+    phone: '',
+    settings: { notifications: true, summary: true },
     active: true,
     createdAt: new Date().toISOString(),
   }
@@ -78,6 +149,8 @@ export async function registerUser({ username, password, role, displayName, clas
     user.className,
     user.createdAt,
   )
+
+  if (role === 'student') linkStudentRecords(user)
 
   return { ok: true, user }
 }
@@ -126,7 +199,18 @@ export function updateUser(id, patch = {}) {
     UPDATE users SET display_name = ?, class_name = ?, role = ?, active = ? WHERE id = ?
   `).run(next.displayName, next.className, next.role, next.active ? 1 : 0, target.id)
 
-  return { ok: true, user: { ...target, ...next } }
+  const updated = { ...target, ...next }
+
+  if (next.role === 'student') {
+    linkStudentRecords(updated)
+  } else {
+    db.prepare("UPDATE students SET username = '' WHERE username = ?").run(target.usernameKey)
+    // The person is no longer a student account; keep historical rows but unlink them.
+    db.prepare("UPDATE attendance SET student_username = '' WHERE student_username = ?").run(target.usernameKey)
+    db.prepare("UPDATE grades SET student_username = '' WHERE student_username = ?").run(target.usernameKey)
+  }
+
+  return { ok: true, user: updated }
 }
 
 export async function setUserPassword(id, password) {
@@ -138,13 +222,78 @@ export async function setUserPassword(id, password) {
 }
 
 export function deleteUser(id) {
-  const result = db.prepare('DELETE FROM users WHERE id = ?').run(id)
-  if (result.changes === 0) return { ok: false, reason: 'not_found' }
-  return { ok: true }
+  const target = findUserById(id)
+  if (!target) return { ok: false, reason: 'not_found' }
+  const key = target.usernameKey
+  db.exec('BEGIN')
+  try {
+    db.prepare('DELETE FROM users WHERE id = ?').run(target.id)
+    db.prepare("UPDATE students SET username = '' WHERE username = ?").run(key)
+    db.prepare("UPDATE attendance SET student_username = '' WHERE student_username = ?").run(key)
+    db.prepare("UPDATE grades SET student_username = '' WHERE student_username = ?").run(key)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return { ok: true, user: target }
+}
+
+export function updateProfile(username, { displayName, phone } = {}) {
+  const target = findUser(username)
+  if (!target) return { ok: false, reason: 'not_found' }
+
+  let nextName = target.displayName
+  if (displayName !== undefined) {
+    if (typeof displayName !== 'string' || displayName.trim().length < 2) {
+      return { ok: false, reason: 'invalid_payload' }
+    }
+    nextName = displayName.trim().slice(0, 80)
+  }
+
+  let nextPhone = target.phone
+  if (phone !== undefined) {
+    if (typeof phone !== 'string') return { ok: false, reason: 'invalid_payload' }
+    nextPhone = phone.trim().slice(0, 30)
+  }
+
+  db.prepare('UPDATE users SET display_name = ?, phone = ? WHERE id = ?').run(nextName, nextPhone, target.id)
+  db.prepare('UPDATE sessions SET display_name = ? WHERE username = ?').run(nextName, target.username)
+
+  if (target.role === 'student') {
+    db.prepare('UPDATE students SET name = ? WHERE username = ?').run(nextName, target.usernameKey)
+    db.prepare('UPDATE attendance SET student_name = ? WHERE student_username = ?').run(nextName, target.usernameKey)
+    db.prepare('UPDATE grades SET student_name = ? WHERE student_username = ?').run(nextName, target.usernameKey)
+  }
+
+  return { ok: true, user: { ...target, displayName: nextName, phone: nextPhone } }
+}
+
+export function updateSettings(username, patch = {}) {
+  const target = findUser(username)
+  if (!target) return { ok: false, reason: 'not_found' }
+  const next = {
+    notifications: patch.notifications === undefined ? target.settings.notifications : Boolean(patch.notifications),
+    summary: patch.summary === undefined ? target.settings.summary : Boolean(patch.summary),
+  }
+  db.prepare('UPDATE users SET settings = ? WHERE id = ?').run(JSON.stringify(next), target.id)
+  return { ok: true, user: { ...target, settings: next }, settings: next }
 }
 
 export function publicUser(user) {
   return { username: user.username, role: user.role, displayName: user.displayName }
+}
+
+export function publicProfile(user) {
+  const roleTitle = user.role === 'admin' ? 'مدیر' : user.role === 'teacher' ? 'دبیر' : 'دانش‌آموز'
+  return {
+    name: user.displayName,
+    username: user.username,
+    roleTitle,
+    phone: user.phone || '—',
+    className: user.className || '',
+    org: user.role === 'student' ? user.className || '—' : roleTitle,
+  }
 }
 
 export function publicAdminUser(user) {

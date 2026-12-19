@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
-import { db, weeklySchedule, deliverAnnouncement, rolesForAudience, getMeta, setMeta } from './db.js'
-import { findUser, normalizeUsername } from './users.js'
+import { db, deliverAnnouncement, rolesForAudience, getMeta, setMeta, getWeeklySchedule } from './db.js'
+import { findUser, normalizeUsername, publicProfile } from './users.js'
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12 // 12 hours
 const ALLOWED_ATTENDANCE = new Set(['present', 'absent', 'late'])
@@ -19,18 +19,43 @@ function nowFaDate() {
   return new Date().toLocaleDateString('fa-IR-u-nu-latn')
 }
 
-function parseScore(score, outOf) {
-  const normalized = String(score ?? '')
+function faDateFromIso(iso) {
+  try {
+    return new Date(iso).toLocaleDateString('fa-IR-u-nu-latn')
+  } catch {
+    return String(iso || '').slice(0, 10)
+  }
+}
+
+function normalizeDigitsText(value) {
+  return String(value ?? '')
     .replace(/[۰-۹]/g, (d) => FA_DIGITS.indexOf(d))
     .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
     .replace(/،/g, '.')
     .replace(/,/g, '.')
     .trim()
+}
+
+function parseScore(score, outOf) {
+  const normalized = normalizeDigitsText(score)
   if (!normalized || normalized === '-' || normalized === '—') return null
   const n = Number(normalized)
   if (Number.isNaN(n)) return null
   if (!outOf || outOf <= 0) return null
   return n
+}
+
+function validateScoreInput(score, outOf) {
+  const raw = String(score ?? '').trim()
+  const outNum = Number(outOf)
+  if (!raw) return { ok: false, message: 'نمره الزامی است.' }
+  if (![5, 10, 20].includes(outNum)) return { ok: false, message: 'مقیاس نمره نامعتبر است.' }
+  const normalized = normalizeDigitsText(raw)
+  const n = Number(normalized)
+  if (!normalized || Number.isNaN(n) || n < 0 || n > outNum) {
+    return { ok: false, message: `نمره باید بین ۰ تا ${outNum} باشد.` }
+  }
+  return { ok: true, scoreText: normalized, outNum }
 }
 
 function gradeStatus(score, outOf) {
@@ -139,10 +164,19 @@ function mapTeacherHomework(row) {
   }
 }
 
-function mapStudentMessage(row, username) {
+function mapMessage(row, username) {
   const read = Boolean(
     db.prepare('SELECT 1 AS ok FROM message_reads WHERE message_id = ? AND username = ?').get(row.id, username),
   )
+  const replies = db
+    .prepare('SELECT id, author_name, body, created_at FROM message_replies WHERE message_id = ? ORDER BY created_at ASC, rowid ASC')
+    .all(row.id)
+    .map((reply) => ({
+      id: reply.id,
+      author: reply.author_name,
+      body: reply.body,
+      date: faDateFromIso(reply.created_at),
+    }))
   return {
     id: row.id,
     title: row.title,
@@ -150,6 +184,7 @@ function mapStudentMessage(row, username) {
     date: row.date,
     body: row.body,
     read,
+    replies,
   }
 }
 
@@ -159,7 +194,7 @@ function getMessagesFor(role, username) {
       "SELECT * FROM messages WHERE recipient_role = ? AND (recipient_username = '' OR recipient_username = ?) ORDER BY seq DESC",
     )
     .all(role, username)
-  return rows.map((row) => mapStudentMessage(row, username))
+  return rows.map((row) => mapMessage(row, username))
 }
 
 function mapStudentGrade(row) {
@@ -188,15 +223,90 @@ function mapTeacherGrade(row) {
   }
 }
 
+function ensureAttendanceRows(className, date) {
+  const roster = db.prepare('SELECT * FROM students WHERE class_name = ? ORDER BY seq ASC').all(className)
+  const maxSortRow = db.prepare('SELECT COALESCE(MAX(sort), -1) AS maxSort FROM attendance').get()
+  let sort = Number(maxSortRow?.maxSort ?? -1) + 1
+  const findRow = db.prepare(
+    `SELECT * FROM attendance
+     WHERE class_name = ? AND date = ?
+       AND ((? <> '' AND student_username = ?) OR student_name = ?)
+     LIMIT 1`,
+  )
+  const insert = db.prepare(
+    `INSERT INTO attendance (id, class_name, date, student_name, student_username, status, sort)
+     VALUES (?, ?, ?, ?, ?, 'present', ?)`,
+  )
+  const fillUsername = db.prepare(
+    "UPDATE attendance SET student_username = ? WHERE id = ? AND student_username = ''",
+  )
+  for (const student of roster) {
+    const key = student.username || ''
+    const existing = findRow.get(className, date, key, key, student.name)
+    if (existing) {
+      if (key && !existing.student_username) fillUsername.run(key, existing.id)
+      continue
+    }
+    insert.run(uid('att'), className, date, student.name, key, sort)
+    sort += 1
+  }
+}
+
 function teacherAttendanceData() {
   const className = getMeta('attendance.className', 'هشتم پویش')
   const date = getMeta('attendance.date', nowFaDate())
-  const rows = db.prepare('SELECT * FROM attendance ORDER BY sort ASC, rowid ASC').all()
+  ensureAttendanceRows(className, date)
+  const rows = db
+    .prepare('SELECT * FROM attendance WHERE class_name = ? AND date = ? ORDER BY sort ASC, rowid ASC')
+    .all(className, date)
   return {
     className,
     date,
     students: rows.map((row) => ({ id: row.id, name: row.student_name, status: row.status })),
   }
+}
+
+function studentNamesFor(user) {
+  const key = normalizeUsername(user.username)
+  const linked = db.prepare('SELECT name FROM students WHERE username = ? LIMIT 1').get(key)
+  const names = new Set()
+  if (user.displayName) names.add(user.displayName)
+  if (linked?.name) names.add(linked.name)
+  return [...names]
+}
+
+function studentAttendanceFor(user) {
+  const key = normalizeUsername(user.username)
+  const names = studentNamesFor(user)
+  const params = [key]
+  let nameClause = ''
+  if (names.length) {
+    nameClause = ` OR (student_username = '' AND student_name IN (${names.map(() => '?').join(',')}))`
+    params.push(...names)
+  }
+  const rows = db
+    .prepare(`SELECT * FROM attendance WHERE LOWER(student_username) = ?${nameClause} ORDER BY date DESC, sort ASC`)
+    .all(...params)
+  return rows.map((row) => ({
+    id: row.id,
+    date: row.date,
+    className: row.class_name,
+    status: row.status,
+  }))
+}
+
+function studentGradeRowsFor(user) {
+  const key = normalizeUsername(user.username)
+  const names = studentNamesFor(user)
+  const params = [key]
+  let nameClause = ''
+  if (names.length) {
+    nameClause = ` OR (student_username = '' AND student_name IN (${names.map(() => '?').join(',')}))`
+    params.push(...names)
+  }
+  return db
+    .prepare(`SELECT * FROM grades WHERE LOWER(student_username) = ?${nameClause} ORDER BY seq DESC`)
+    .all(...params)
 }
 
 function mapAnnouncement(row) {
@@ -210,17 +320,6 @@ function mapAnnouncement(row) {
   }
 }
 
-function mapReport(row) {
-  return {
-    id: row.id,
-    title: row.title,
-    type: row.type,
-    period: row.period,
-    status: row.status,
-    summary: row.summary,
-  }
-}
-
 function mapStudent(row) {
   return {
     id: row.id,
@@ -229,6 +328,7 @@ function mapStudent(row) {
     average: row.average,
     status: row.status,
     contact: row.contact,
+    username: row.username || '',
   }
 }
 
@@ -244,6 +344,65 @@ function mapClass(row) {
   }
 }
 
+// Reports are derived from live database rows instead of static sample text.
+function computeAdminReports() {
+  const attendanceRows = db.prepare('SELECT status FROM attendance').all()
+  const attendanceTotals = { present: 0, late: 0, absent: 0 }
+  for (const row of attendanceRows) {
+    if (attendanceTotals[row.status] !== undefined) attendanceTotals[row.status] += 1
+  }
+  const attendanceCount = attendanceRows.length
+  const attendancePct = attendanceCount
+    ? Math.round(((attendanceTotals.present + attendanceTotals.late) / attendanceCount) * 100)
+    : 0
+
+  const gradeRows = db.prepare('SELECT score, out_of FROM grades').all()
+  let gradeSum = 0
+  let gradedCount = 0
+  for (const row of gradeRows) {
+    const score = parseScore(row.score, row.out_of)
+    if (score === null) continue
+    gradeSum += (score / Number(row.out_of)) * 20
+    gradedCount += 1
+  }
+  const gradeAverage = gradedCount ? (gradeSum / gradedCount).toFixed(1) : '—'
+
+  const homeworkRows = db.prepare('SELECT status FROM homework').all()
+  const homeworkCounts = { active: 0, review: 0, closed: 0 }
+  for (const row of homeworkRows) {
+    if (homeworkCounts[row.status] !== undefined) homeworkCounts[row.status] += 1
+  }
+  const submissionsCount = Number(db.prepare('SELECT COUNT(*) AS count FROM homework_submissions').get()?.count || 0)
+  const generatedDate = nowFaDate()
+
+  return [
+    {
+      id: 'rp-attendance',
+      title: 'گزارش حضور و غیاب',
+      type: 'حضور و غیاب',
+      period: `تا ${generatedDate}`,
+      status: 'ready',
+      summary: `کل رکوردها: ${toFaDigits(attendanceCount)} • حاضر: ${toFaDigits(attendanceTotals.present)} • تأخیر: ${toFaDigits(attendanceTotals.late)} • غایب: ${toFaDigits(attendanceTotals.absent)} • درصد حضور: ${toFaDigits(attendancePct)}٪`,
+    },
+    {
+      id: 'rp-grades',
+      title: 'گزارش عملکرد تحصیلی',
+      type: 'عملکرد تحصیلی',
+      period: `تا ${generatedDate}`,
+      status: 'ready',
+      summary: `تعداد نمرات ثبت‌شده: ${toFaDigits(gradedCount)} • میانگین کل (از ۲۰): ${gradeAverage === '—' ? '—' : toFaDigits(gradeAverage)}`,
+    },
+    {
+      id: 'rp-homework',
+      title: 'گزارش تکالیف و ارسال‌ها',
+      type: 'فعالیت آموزشی',
+      period: `تا ${generatedDate}`,
+      status: 'ready',
+      summary: `تکالیف فعال: ${toFaDigits(homeworkCounts.active)} • در حال بررسی: ${toFaDigits(homeworkCounts.review)} • بسته: ${toFaDigits(homeworkCounts.closed)} • ارسال‌های ثبت‌شده: ${toFaDigits(submissionsCount)}`,
+    },
+  ]
+}
+
 // --- Bootstrap per role ---
 
 export function getStudentBootstrap(user) {
@@ -252,31 +411,25 @@ export function getStudentBootstrap(user) {
     ? db.prepare('SELECT * FROM homework WHERE class_name = ? ORDER BY seq DESC').all(className)
     : db.prepare('SELECT * FROM homework ORDER BY seq DESC').all()
   const getSubmission = db.prepare('SELECT * FROM homework_submissions WHERE homework_id = ? AND username = ?')
-
   const homework = homeworkRows.map((row) => mapStudentHomework(row, getSubmission.get(row.id, user.username)))
 
-  const gradeRows = db
-    .prepare('SELECT * FROM grades WHERE student_username = ? ORDER BY seq DESC')
-    .all(user.username)
-
   return {
-    profile: {
-      name: user.displayName,
-      className: className || '—',
-      nationalId: '—',
-      phone: '—',
-    },
-    schedule: weeklySchedule,
+    profile: { ...publicProfile(user), className: className || '—' },
+    settings: user.settings,
+    schedule: getWeeklySchedule(),
     homework,
-    grades: gradeRows.map(mapStudentGrade),
+    grades: studentGradeRowsFor(user).map(mapStudentGrade),
+    attendance: studentAttendanceFor(user),
     messages: getMessagesFor('student', user.username),
   }
 }
 
 export function getTeacherBootstrap(user) {
   return {
-    profile: { name: user.displayName, lesson: 'ریاضی', phone: '—' },
-    schedule: weeklySchedule,
+    profile: { ...publicProfile(user), lesson: '' },
+    settings: user.settings,
+    schedule: getWeeklySchedule(),
+    students: db.prepare('SELECT * FROM students ORDER BY seq DESC').all().map(mapStudent),
     attendance: teacherAttendanceData(),
     grades: db.prepare('SELECT * FROM grades ORDER BY seq ASC').all().map(mapTeacherGrade),
     homework: db.prepare('SELECT * FROM homework ORDER BY seq DESC').all().map(mapTeacherHomework),
@@ -284,13 +437,15 @@ export function getTeacherBootstrap(user) {
   }
 }
 
-export function getAdminBootstrap() {
+export function getAdminBootstrap(user) {
   return {
-    profile: { name: 'مدیر مدرسه', roleTitle: 'مدیر مدرسه', phone: '—' },
+    profile: { ...publicProfile(user) },
+    settings: user.settings,
+    schedule: getWeeklySchedule(),
     students: db.prepare('SELECT * FROM students ORDER BY seq DESC').all().map(mapStudent),
     classes: db.prepare('SELECT * FROM classes ORDER BY seq DESC').all().map(mapClass),
     announcements: db.prepare('SELECT * FROM announcements ORDER BY seq DESC').all().map(mapAnnouncement),
-    reports: db.prepare('SELECT * FROM reports ORDER BY seq DESC').all().map(mapReport),
+    reports: computeAdminReports(),
   }
 }
 
@@ -331,7 +486,27 @@ export function markMessageRead(role, username, messageId) {
     .get(messageId, role, username)
   if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'پیام پیدا نشد.' }
   db.prepare('INSERT OR IGNORE INTO message_reads (message_id, username) VALUES (?, ?)').run(row.id, username)
-  return { ok: true, item: mapStudentMessage(row, username) }
+  return { ok: true, item: mapMessage(row, username) }
+}
+
+export function replyToMessage(role, username, messageId, body) {
+  const row = db
+    .prepare(
+      "SELECT * FROM messages WHERE id = ? AND recipient_role = ? AND (recipient_username = '' OR recipient_username = ?)",
+    )
+    .get(messageId, role, username)
+  if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'پیام پیدا نشد.' }
+  const text = String(body ?? '').trim()
+  if (!text) return { ok: false, status: 400, reason: 'invalid_payload', message: 'متن پاسخ الزامی است.' }
+  if (text.length > 2000) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: 'متن پاسخ بیش از حد طولانی است.' }
+  }
+  const user = findUser(username)
+  db.prepare(
+    'INSERT INTO message_replies (id, message_id, username, author_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  ).run(uid('rep'), row.id, normalizeUsername(username), user?.displayName || 'دبیر', text, new Date().toISOString())
+  db.prepare('INSERT OR IGNORE INTO message_reads (message_id, username) VALUES (?, ?)').run(row.id, username)
+  return { ok: true, item: mapMessage(row, username) }
 }
 
 // --- Teacher mutations ---
@@ -357,24 +532,68 @@ export function saveAttendance({ className, date, students }) {
 export function updateGrade(id, { score, outOf }) {
   const row = db.prepare('SELECT * FROM grades WHERE id = ?').get(id)
   if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'نمره پیدا نشد.' }
-  const scoreText = String(score ?? '').trim()
-  const outNum = Number(outOf)
-  if (!scoreText) return { ok: false, status: 400, reason: 'invalid_payload', message: 'نمره الزامی است.' }
-  if (![5, 10, 20].includes(outNum)) {
-    return { ok: false, status: 400, reason: 'invalid_payload', message: 'مقیاس نمره نامعتبر است.' }
+  const validated = validateScoreInput(score, outOf)
+  if (!validated.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: validated.message }
   }
-  const normalized = scoreText
-    .replace(/[۰-۹]/g, (d) => FA_DIGITS.indexOf(d))
-    .replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
-    .replace(/،/g, '.')
-    .replace(/,/g, '.')
-  const n = Number(normalized)
-  if (Number.isNaN(n) || n < 0 || n > outNum) {
-    return { ok: false, status: 400, reason: 'invalid_payload', message: `نمره باید بین ۰ تا ${outNum} باشد.` }
-  }
-  db.prepare('UPDATE grades SET score = ?, out_of = ? WHERE id = ?').run(scoreText, outNum, row.id)
+  db.prepare('UPDATE grades SET score = ?, out_of = ? WHERE id = ?').run(validated.scoreText, validated.outNum, row.id)
   const updated = db.prepare('SELECT * FROM grades WHERE id = ?').get(row.id)
   return { ok: true, item: mapTeacherGrade(updated) }
+}
+
+export function addGrade(user, { studentId, subject, assessment, date, score, outOf }) {
+  const student = studentId ? db.prepare('SELECT * FROM students WHERE id = ?').get(String(studentId)) : null
+  if (!student) return { ok: false, status: 404, reason: 'not_found', message: 'دانش‌آموز پیدا نشد.' }
+  const subjectText = String(subject || '').trim()
+  const assessmentText = String(assessment || '').trim()
+  if (!subjectText || !assessmentText) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: 'درس و عنوان ارزیابی الزامی است.' }
+  }
+  const validated = validateScoreInput(score, outOf)
+  if (!validated.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: validated.message }
+  }
+  const dateText = String(date || '').trim() || nowFaDate()
+
+  let username = student.username || ''
+  if (username) {
+    const linked = findUser(username)
+    if (!linked || linked.role !== 'student') username = ''
+  }
+  if (!username) {
+    const match = db
+      .prepare(
+        `SELECT username_key FROM users
+         WHERE role = 'student' AND display_name = ?
+         ORDER BY CASE WHEN class_name = ? THEN 0 ELSE 1 END, rowid ASC
+         LIMIT 1`,
+      )
+      .get(student.name, student.class_name)
+    if (match) {
+      username = match.username_key
+      db.prepare('UPDATE students SET username = ? WHERE id = ?').run(username, student.id)
+    }
+  }
+
+  const id = uid('gr')
+  db.prepare(`
+    INSERT INTO grades (id, student_username, student_name, class_name, subject, assessment, date, score, out_of, teacher_name, created_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    username,
+    student.name,
+    student.class_name,
+    subjectText,
+    assessmentText,
+    dateText,
+    validated.scoreText,
+    validated.outNum,
+    user.displayName || 'دبیر',
+    user.username,
+  )
+  const row = db.prepare('SELECT * FROM grades WHERE id = ?').get(id)
+  return { ok: true, item: mapTeacherGrade(row) }
 }
 
 export function addHomework(user, { title, className, due, subject, note }) {
@@ -426,10 +645,16 @@ export function updateHomeworkStatus(id, status) {
 
 export function addStudent({ name, className, contact }) {
   const id = uid('st')
+  const studentName = String(name).trim()
+  const studentClass = String(className).trim()
+  const studentContact = String(contact || '—').trim() || '—'
   db.prepare(`
-    INSERT INTO students (id, name, class_name, average, status, contact)
-    VALUES (?, ?, ?, '—', 'active', ?)
-  `).run(id, String(name).trim(), String(className).trim(), String(contact || '—').trim() || '—')
+    INSERT INTO students (id, name, class_name, average, status, contact, username)
+    VALUES (?, ?, ?, '—', 'active', ?, '')
+  `).run(id, studentName, studentClass, studentContact)
+  if (studentClass === getMeta('attendance.className', 'هشتم پویش')) {
+    ensureAttendanceRows(studentClass, getMeta('attendance.date', nowFaDate()))
+  }
   const row = db.prepare('SELECT * FROM students WHERE id = ?').get(id)
   return { ok: true, item: mapStudent(row) }
 }
@@ -455,13 +680,49 @@ export function updateStudent(id, patch = {}) {
     next.contact,
     id,
   )
+
+  if (row.username) {
+    db.prepare('UPDATE users SET display_name = ?, class_name = ?, phone = ? WHERE username_key = ?').run(
+      next.name,
+      next.className,
+      next.contact === '—' ? '' : next.contact,
+      row.username,
+    )
+    db.prepare('UPDATE sessions SET display_name = ? WHERE username = ?').run(next.name, row.username)
+  }
+  db.prepare(
+    `UPDATE attendance SET student_name = ?, class_name = ?, student_username = CASE WHEN student_username = '' THEN ? ELSE student_username END
+     WHERE (? <> '' AND student_username = ?) OR (student_username = '' AND student_name = ?)`,
+  ).run(next.name, next.className, row.username || '', row.username || '', row.username || '', row.name)
+  db.prepare(
+    `UPDATE grades SET student_name = ?, class_name = ?,
+       student_username = CASE WHEN student_username = '' AND ? <> '' THEN ? ELSE student_username END
+     WHERE (? <> '' AND student_username = ?) OR (student_username = '' AND student_name = ? AND class_name = ?)`,
+  ).run(
+    next.name,
+    next.className,
+    row.username || '',
+    row.username || '',
+    row.username || '',
+    row.username || '',
+    row.name,
+    row.class_name,
+  )
+  if (next.className === getMeta('attendance.className', 'هشتم پویش')) {
+    ensureAttendanceRows(next.className, getMeta('attendance.date', nowFaDate()))
+  }
   const updated = db.prepare('SELECT * FROM students WHERE id = ?').get(id)
   return { ok: true, item: mapStudent(updated) }
 }
 
 export function deleteStudent(id) {
-  const result = db.prepare('DELETE FROM students WHERE id = ?').run(id)
-  if (result.changes === 0) return { ok: false, status: 404, reason: 'not_found', message: 'دانش‌آموز پیدا نشد.' }
+  const row = db.prepare('SELECT * FROM students WHERE id = ?').get(id)
+  if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'دانش‌آموز پیدا نشد.' }
+  db.prepare(
+    `DELETE FROM attendance
+     WHERE (? <> '' AND student_username = ?) OR (student_username = '' AND student_name = ?)`,
+  ).run(row.username || '', row.username || '', row.name)
+  db.prepare('DELETE FROM students WHERE id = ?').run(id)
   return { ok: true, id }
 }
 
@@ -527,6 +788,12 @@ export function addAnnouncement({ title, audience, body, status }) {
   return { ok: true, item }
 }
 
+function deleteMessageById(id) {
+  db.prepare('DELETE FROM message_replies WHERE message_id = ?').run(id)
+  db.prepare('DELETE FROM message_reads WHERE message_id = ?').run(id)
+  db.prepare('DELETE FROM messages WHERE id = ?').run(id)
+}
+
 export function updateAnnouncement(id, patch = {}) {
   const row = db.prepare('SELECT * FROM announcements WHERE id = ?').get(id)
   if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'اعلان پیدا نشد.' }
@@ -557,27 +824,27 @@ export function updateAnnouncement(id, patch = {}) {
     const allowedRoles = rolesForAudience(next.audience)
     const delivered = db.prepare('SELECT id, recipient_role FROM messages WHERE source_announcement_id = ?').all(id)
     for (const msg of delivered) {
-      if (!allowedRoles.includes(msg.recipient_role)) {
-        db.prepare('DELETE FROM messages WHERE id = ?').run(msg.id)
-        db.prepare('DELETE FROM message_reads WHERE message_id = ?').run(msg.id)
-      }
+      if (!allowedRoles.includes(msg.recipient_role)) deleteMessageById(msg.id)
     }
   } else {
     const delivered = db.prepare('SELECT id FROM messages WHERE source_announcement_id = ?').all(id)
-    for (const msg of delivered) {
-      db.prepare('DELETE FROM messages WHERE id = ?').run(msg.id)
-      db.prepare('DELETE FROM message_reads WHERE message_id = ?').run(msg.id)
-    }
+    for (const msg of delivered) deleteMessageById(msg.id)
   }
 
   return { ok: true, item: next }
 }
 
+export function deleteAnnouncement(id) {
+  const row = db.prepare('SELECT * FROM announcements WHERE id = ?').get(id)
+  if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'اعلان پیدا نشد.' }
+  const delivered = db.prepare('SELECT id FROM messages WHERE source_announcement_id = ?').all(id)
+  for (const msg of delivered) deleteMessageById(msg.id)
+  db.prepare('DELETE FROM announcements WHERE id = ?').run(id)
+  return { ok: true, id }
+}
+
 export function refreshReport(id) {
-  const row = db.prepare('SELECT * FROM reports WHERE id = ?').get(id)
-  if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'گزارش پیدا نشد.' }
-  const summary = row.summary || 'گزارش به‌روزرسانی شد.'
-  db.prepare("UPDATE reports SET status = 'ready', summary = ? WHERE id = ?").run(summary, id)
-  const updated = db.prepare('SELECT * FROM reports WHERE id = ?').get(id)
-  return { ok: true, item: mapReport(updated) }
+  const item = computeAdminReports().find((report) => report.id === id)
+  if (!item) return { ok: false, status: 404, reason: 'not_found', message: 'گزارش پیدا نشد.' }
+  return { ok: true, item }
 }

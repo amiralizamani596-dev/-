@@ -62,7 +62,8 @@ db.exec(`
     class_name TEXT NOT NULL,
     average TEXT NOT NULL DEFAULT '—',
     status TEXT NOT NULL DEFAULT 'active',
-    contact TEXT NOT NULL DEFAULT '—'
+    contact TEXT NOT NULL DEFAULT '—',
+    username TEXT NOT NULL DEFAULT ''
   );
 
   CREATE TABLE IF NOT EXISTS homework (
@@ -135,6 +136,22 @@ db.exec(`
     PRIMARY KEY (message_id, username)
   );
 
+  CREATE TABLE IF NOT EXISTS message_replies (
+    id TEXT PRIMARY KEY,
+    message_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    author_name TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS schedules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    day TEXT NOT NULL,
+    sort INTEGER NOT NULL DEFAULT 0,
+    title TEXT NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS announcements (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     id TEXT NOT NULL UNIQUE,
@@ -156,6 +173,18 @@ db.exec(`
   );
 `)
 
+function ensureColumn(table, column, definition) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name)
+  if (!columns.includes(column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`)
+  }
+}
+
+// Lightweight forward-only migrations for databases created by older versions.
+ensureColumn('users', 'phone', "TEXT NOT NULL DEFAULT ''")
+ensureColumn('users', 'settings', "TEXT NOT NULL DEFAULT '{}'")
+ensureColumn('students', 'username', "TEXT NOT NULL DEFAULT ''")
+
 export const weeklySchedule = [
   { day: 'شنبه', items: ['زنگ اول: فیزیک', 'زنگ دوم: تربیت بدنی', 'زنگ سوم: تفکر و سبک زندگی'] },
   { day: 'یکشنبه', items: ['زنگ اول: ادبیات فارسی', 'زنگ دوم: مطالعات اجتماعی', 'زنگ سوم: شیمی', 'زنگ چهارم: زبان انگلیسی'] },
@@ -165,6 +194,27 @@ export const weeklySchedule = [
   { day: 'پنجشنبه', items: ['کلاسی ندارید'] },
   { day: 'جمعه', items: ['کلاسی ندارید'] },
 ]
+
+function seedSchedule() {
+  const count = Number(db.prepare('SELECT COUNT(*) AS count FROM schedules').get()?.count || 0)
+  if (count > 0) return
+  const insert = db.prepare('INSERT INTO schedules (day, sort, title) VALUES (?, ?, ?)')
+  weeklySchedule.forEach((row, dayIndex) => {
+    row.items.forEach((title, itemIndex) => {
+      insert.run(row.day, dayIndex * 100 + itemIndex, title)
+    })
+  })
+}
+
+export function getWeeklySchedule() {
+  const rows = db.prepare('SELECT day, title FROM schedules ORDER BY sort ASC, id ASC').all()
+  const map = new Map()
+  for (const row of rows) {
+    if (!map.has(row.day)) map.set(row.day, [])
+    map.get(row.day).push(row.title)
+  }
+  return [...map.entries()].map(([day, items]) => ({ day, items }))
+}
 
 const DEMO_USERS = [
   { username: 'student', password: '1234', role: 'student', displayName: 'دانش‌آموز نمونه', className: 'هشتم پویش' },
@@ -239,14 +289,14 @@ function seedPortalData() {
   ].forEach((row) => insertClass.run(...row))
 
   const insertStudent = db.prepare(`
-    INSERT INTO students (id, name, class_name, average, status, contact)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO students (id, name, class_name, average, status, contact, username)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `)
   ;[
-    ['st-1', 'علی رضایی', 'هشتم پویش', '۱۸.۹', 'active', '۰۹۱۲۳۴۵۶۷۸۹'],
-    ['st-2', 'مریم کاظمی', 'هشتم پویش', '۱۹.۳', 'active', '۰۹۱۲۷۶۵۴۳۲۱'],
-    ['st-3', 'سینا احمدی', 'نهم تلاش', '۱۶.۸', 'leave', '۰۹۱۲۹۸۷۶۵۴۳'],
-    ['st-4', 'نگار حسینی', 'هفتم امید', '۱۷.۵', 'active', '۰۹۱۲۰۰۱۱۲۲۳'],
+    ['st-1', 'علی رضایی', 'هشتم پویش', '۱۸.۹', 'active', '۰۹۱۲۳۴۵۶۷۸۹', 'student'],
+    ['st-2', 'مریم کاظمی', 'هشتم پویش', '۱۹.۳', 'active', '۰۹۱۲۷۶۵۴۳۲۱', ''],
+    ['st-3', 'سینا احمدی', 'نهم تلاش', '۱۶.۸', 'leave', '۰۹۱۲۹۸۷۶۵۴۳', ''],
+    ['st-4', 'نگار حسینی', 'هفتم امید', '۱۷.۵', 'active', '۰۹۱۲۰۰۱۱۲۲۳', ''],
   ].forEach((row) => insertStudent.run(...row))
 
   const insertHomework = db.prepare(`
@@ -298,51 +348,12 @@ function seedPortalData() {
     ['att-2', 'مریم کاظمی', '', 'present'],
     ['att-3', 'سینا احمدی', '', 'late'],
     ['att-4', 'نگار حسینی', '', 'absent'],
-    ['att-5', 'پارسا محمدی', '', 'present'],
-    ['att-6', 'الهام کریمی', '', 'present'],
   ].forEach(([id, name, username, status], index) => {
     insertAttendance.run(id, 'هشتم پویش', '۱۴۰۵/۰۹/۰۱', name, username, status, index)
   })
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('attendance.className', 'هشتم پویش')").run()
   db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('attendance.date', '۱۴۰۵/۰۹/۰۱')").run()
 
-  const insertMessage = db.prepare(`
-    INSERT INTO messages (id, recipient_role, recipient_username, from_label, title, body, date, source_announcement_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `)
-  ;[
-    ['msg-1', 'student', '', 'خانم کریمی (ریاضی)', 'یادآوری آزمون ریاضی', 'آزمون فصل ۳ روز دوشنبه برگزار می‌شود. تمرین‌های پایان فصل را مرور کنید.', '۱۴۰۵/۰۸/۳۰'],
-    ['msg-2', 'student', '', 'معاون آموزشی', 'برنامه کلاس جبرانی', 'کلاس جبرانی فیزیک روز چهارشنبه ساعت سوم در آزمایشگاه برگزار می‌شود.', '۱۴۰۵/۰۸/۲۹'],
-    ['msg-3', 'student', '', 'آقای مرادی (فیزیک)', 'تأیید دریافت تکلیف', 'گزارش آزمایش شما دریافت شد. نتیجه بررسی به‌زودی اعلام می‌شود.', '۱۴۰۵/۰۸/۲۷'],
-    ['tm-1', 'teacher', '', 'ولی دانش‌آموز: علی رضایی', 'سؤال درباره تکلیف ریاضی', 'سلام، لطفاً در مورد نحوه تحویل تمرین‌های فصل ۳ راهنمایی بفرمایید.', '۱۴۰۵/۰۸/۳۰'],
-    ['tm-2', 'teacher', '', 'معاون آموزشی', 'هماهنگی کلاس جبرانی', 'کلاس جبرانی این هفته طبق برنامه جدید برگزار می‌شود. لطفاً حضور دانش‌آموزان را اطلاع‌رسانی کنید.', '۱۴۰۵/۰۸/۲۹'],
-    ['tm-3', 'teacher', '', 'مدیر مدرسه', 'گزارش وضعیت کلاس', 'لطفاً گزارش کوتاه عملکرد کلاس هشتم پویش را تا پایان هفته ارسال کنید.', '۱۴۰۵/۰۸/۲۸'],
-  ].forEach(([id, role, uname, from, title, body, date]) => {
-    insertMessage.run(id, role, uname, from, title, body, date, null)
-  })
-  const markRead = db.prepare('INSERT OR IGNORE INTO message_reads (message_id, username) VALUES (?, ?)')
-  markRead.run('msg-3', 'student')
-  markRead.run('tm-3', 'teacher')
-
-  const insertAnnouncement = db.prepare(`
-    INSERT INTO announcements (id, title, audience, date, status, body)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `)
-  ;[
-    ['an-1', 'برگزاری جلسه اولیا', 'اولیا و دبیران', '۱۴۰۵/۰۹/۰۴', 'sent', 'جلسه عمومی اولیا روز چهارشنبه ساعت ۱۷ در سالن مدرسه برگزار می‌شود.'],
-    ['an-2', 'تغییر برنامه امتحانات میان‌ترم', 'دانش‌آموزان پایه هشتم و نهم', '۱۴۰۵/۰۹/۰۲', 'sent', 'برنامه امتحانات میان‌ترم با تغییرات جدید در سامانه منتشر شد.'],
-    ['an-3', 'یادآوری ثبت نمرات مستمر', 'دبیران', '۱۴۰۵/۰۹/۰۱', 'draft', 'لطفاً نمرات مستمر کلاس‌ها تا پایان هفته در سامانه ثبت شود.'],
-  ].forEach((row) => insertAnnouncement.run(...row))
-
-  const insertReport = db.prepare(`
-    INSERT INTO reports (id, title, type, period, status, summary)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `)
-  ;[
-    ['rp-1', 'گزارش حضور و غیاب هفتگی', 'حضور و غیاب', 'هفته چهارم آبان ۱۴۰۵', 'ready', 'میانگین حضور مدرسه ۹۶٪ و ۸ مورد غیبت ثبت شده است.'],
-    ['rp-2', 'گزارش عملکرد تحصیلی پایه هشتم', 'عملکرد تحصیلی', 'آبان ۱۴۰۵', 'ready', 'میانگین نمرات پایه هشتم ۱۸.۱ و روند پیشرفت مثبت است.'],
-    ['rp-3', 'گزارش فعالیت دبیران', 'فعالیت آموزشی', 'آبان ۱۴۰۵', 'in-progress', 'در حال جمع‌آوری اطلاعات ثبت تکالیف، نمرات و بازخورد کلاس‌ها.'],
-  ].forEach((row) => insertReport.run(...row))
 }
 
 export function rolesForAudience(audience) {
@@ -378,8 +389,7 @@ export function deliverAnnouncement(announcement) {
 function seedAll() {
   seedUsers()
   seedPortalData()
-  const sent = db.prepare("SELECT id, title, audience, date, status, body FROM announcements WHERE status = 'sent'").all()
-  for (const announcement of sent) deliverAnnouncement(announcement)
+  seedSchedule()
 }
 
 function ensureSeeded() {
@@ -396,7 +406,52 @@ function ensureSeeded() {
   }
 }
 
+// One-time cleanup: previous versions seeded fictional inbox messages,
+// announcements and reports. Those rows were not created by any real user,
+// so remove them and link the demo student account to its roster row.
+function runDataMigrations() {
+  const flag = db.prepare("SELECT value FROM meta WHERE key = 'migration.cleanup_fake_seed_v1'").get()
+  if (flag) {
+    seedSchedule()
+    return
+  }
+  db.exec('BEGIN')
+  try {
+    db.prepare(`
+      DELETE FROM message_replies WHERE message_id IN (
+        SELECT id FROM messages WHERE id IN ('msg-1','msg-2','msg-3','tm-1','tm-2','tm-3')
+          OR id LIKE 'ann-an-%' OR source_announcement_id IN ('an-1','an-2','an-3')
+      )
+    `).run()
+    db.prepare(`
+      DELETE FROM message_reads WHERE message_id IN (
+        SELECT id FROM messages WHERE id IN ('msg-1','msg-2','msg-3','tm-1','tm-2','tm-3')
+          OR id LIKE 'ann-an-%' OR source_announcement_id IN ('an-1','an-2','an-3')
+      )
+    `).run()
+    db.prepare(`
+      DELETE FROM messages WHERE id IN ('msg-1','msg-2','msg-3','tm-1','tm-2','tm-3')
+        OR id LIKE 'ann-an-%' OR source_announcement_id IN ('an-1','an-2','an-3')
+    `).run()
+    db.prepare("DELETE FROM announcements WHERE id IN ('an-1','an-2','an-3')").run()
+    db.prepare("DELETE FROM reports WHERE id IN ('rp-1','rp-2','rp-3')").run()
+    db.prepare("DELETE FROM attendance WHERE id IN ('att-5','att-6')").run()
+    db.prepare(`
+      UPDATE students SET username = 'student'
+      WHERE id = 'st-1' AND username = ''
+        AND EXISTS (SELECT 1 FROM users WHERE username_key = 'student')
+    `).run()
+    seedSchedule()
+    db.prepare("INSERT INTO meta (key, value) VALUES ('migration.cleanup_fake_seed_v1', ?)").run(new Date().toISOString())
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+}
+
 ensureSeeded()
+runDataMigrations()
 
 export function getMeta(key, fallback = '') {
   const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key)

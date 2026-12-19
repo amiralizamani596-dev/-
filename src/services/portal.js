@@ -55,16 +55,21 @@ async function mutation(path, method, body) {
 }
 
 export const portalApi = {
+  updateProfile: (body) => mutation('/api/portal/profile', 'PATCH', body),
+  updateSettings: (body) => mutation('/api/portal/settings', 'PATCH', body),
   student: {
     submitHomework: (id, body) => mutation(`/api/portal/student/homework/${encodeURIComponent(id)}/submit`, 'POST', body),
     markMessageRead: (id) => mutation(`/api/portal/student/messages/${encodeURIComponent(id)}/read`, 'PATCH'),
+    replyMessage: (id, body) => mutation(`/api/portal/student/messages/${encodeURIComponent(id)}/reply`, 'POST', body),
   },
   teacher: {
     saveAttendance: (body) => mutation('/api/portal/teacher/attendance', 'PUT', body),
     updateGrade: (id, body) => mutation(`/api/portal/teacher/grades/${encodeURIComponent(id)}`, 'PATCH', body),
+    addGrade: (body) => mutation('/api/portal/teacher/grades', 'POST', body),
     addHomework: (body) => mutation('/api/portal/teacher/homework', 'POST', body),
     updateHomeworkStatus: (id, body) => mutation(`/api/portal/teacher/homework/${encodeURIComponent(id)}`, 'PATCH', body),
     markMessageRead: (id) => mutation(`/api/portal/teacher/messages/${encodeURIComponent(id)}/read`, 'PATCH'),
+    replyMessage: (id, body) => mutation(`/api/portal/teacher/messages/${encodeURIComponent(id)}/reply`, 'POST', body),
   },
   admin: {
     addStudent: (body) => mutation('/api/portal/admin/students', 'POST', body),
@@ -75,6 +80,7 @@ export const portalApi = {
     deleteClass: (id) => mutation(`/api/portal/admin/classes/${encodeURIComponent(id)}`, 'DELETE'),
     addAnnouncement: (body) => mutation('/api/portal/admin/announcements', 'POST', body),
     updateAnnouncement: (id, body) => mutation(`/api/portal/admin/announcements/${encodeURIComponent(id)}`, 'PATCH', body),
+    deleteAnnouncement: (id) => mutation(`/api/portal/admin/announcements/${encodeURIComponent(id)}`, 'DELETE'),
     refreshReport: (id) => mutation(`/api/portal/admin/reports/${encodeURIComponent(id)}/refresh`, 'POST'),
     listUsers: () => request('/api/portal/admin/users'),
     createUser: (body) => mutation('/api/portal/admin/users', 'POST', body),

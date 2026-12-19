@@ -15,6 +15,9 @@ import {
   deleteUser,
   countActiveAdmins,
   normalizeUsername,
+  publicProfile,
+  updateProfile,
+  updateSettings,
 } from './users.js'
 import {
   createSession,
@@ -27,8 +30,10 @@ import {
   getAdminBootstrap,
   submitHomework,
   markMessageRead,
+  replyToMessage,
   saveAttendance,
   updateGrade,
+  addGrade,
   addHomework,
   updateHomeworkStatus,
   addStudent,
@@ -39,6 +44,7 @@ import {
   deleteClass,
   addAnnouncement,
   updateAnnouncement,
+  deleteAnnouncement,
   refreshReport,
 } from './store.js'
 import { DB_FILE } from './db.js'
@@ -246,10 +252,9 @@ app.get('/api/portal/bootstrap', (req, res) => {
   } else if (session.role === 'teacher') {
     data = getTeacherBootstrap(user)
   } else if (session.role === 'admin') {
-    const base = getAdminBootstrap()
+    const base = getAdminBootstrap(user)
     data = {
       ...base,
-      profile: { ...base.profile, name: user.displayName },
       users: listUsers(),
     }
   } else {
@@ -257,6 +262,29 @@ app.get('/api/portal/bootstrap', (req, res) => {
   }
 
   return res.json({ ok: true, role: session.role, data })
+})
+
+// --- Profile & settings (all roles) ---
+app.patch('/api/portal/profile', (req, res) => {
+  const session = requireAuth(req, res)
+  if (!session) return
+  const result = updateProfile(session.username, req.body || {})
+  if (!result.ok) {
+    return res.status(result.reason === 'invalid_payload' ? 400 : 404).json({
+      ok: false,
+      reason: result.reason || 'invalid_payload',
+      message: result.reason === 'invalid_payload' ? 'اطلاعات پروفایل نامعتبر است.' : 'کاربر پیدا نشد.',
+    })
+  }
+  return res.json({ ok: true, profile: publicProfile(result.user) })
+})
+
+app.patch('/api/portal/settings', (req, res) => {
+  const session = requireAuth(req, res)
+  if (!session) return
+  const result = updateSettings(session.username, req.body || {})
+  if (!result.ok) return res.status(404).json({ ok: false, reason: 'not_found', message: 'کاربر پیدا نشد.' })
+  return res.json({ ok: true, settings: result.settings })
 })
 
 // --- Student mutations ---
@@ -270,6 +298,12 @@ app.patch('/api/portal/student/messages/:id/read', (req, res) => {
   const session = requireRole(req, res, 'student')
   if (!session) return
   sendResult(res, markMessageRead('student', session.username, req.params.id))
+})
+
+app.post('/api/portal/student/messages/:id/reply', (req, res) => {
+  const session = requireRole(req, res, 'student')
+  if (!session) return
+  sendResult(res, replyToMessage('student', session.username, req.params.id, req.body?.body))
 })
 
 // --- Teacher mutations ---
@@ -287,6 +321,13 @@ app.patch('/api/portal/teacher/grades/:id', (req, res) => {
   const session = requireRole(req, res, 'teacher')
   if (!session) return
   sendResult(res, updateGrade(req.params.id, { score: req.body?.score, outOf: req.body?.outOf }))
+})
+
+app.post('/api/portal/teacher/grades', (req, res) => {
+  const session = requireRole(req, res, 'teacher')
+  if (!session) return
+  const user = findUser(session.username) || { username: session.username, displayName: session.displayName }
+  sendResult(res, addGrade(user, req.body || {}), 201)
 })
 
 app.post('/api/portal/teacher/homework', (req, res) => {
@@ -310,6 +351,12 @@ app.patch('/api/portal/teacher/messages/:id/read', (req, res) => {
   const session = requireRole(req, res, 'teacher')
   if (!session) return
   sendResult(res, markMessageRead('teacher', session.username, req.params.id))
+})
+
+app.post('/api/portal/teacher/messages/:id/reply', (req, res) => {
+  const session = requireRole(req, res, 'teacher')
+  if (!session) return
+  sendResult(res, replyToMessage('teacher', session.username, req.params.id, req.body?.body))
 })
 
 // --- Admin mutations ---
@@ -365,6 +412,12 @@ app.patch('/api/portal/admin/announcements/:id', (req, res) => {
   const session = requireRole(req, res, 'admin')
   if (!session) return
   sendResult(res, updateAnnouncement(req.params.id, req.body || {}))
+})
+
+app.delete('/api/portal/admin/announcements/:id', (req, res) => {
+  const session = requireRole(req, res, 'admin')
+  if (!session) return
+  sendResult(res, deleteAnnouncement(req.params.id))
 })
 
 app.post('/api/portal/admin/reports/:id/refresh', (req, res) => {

@@ -1204,12 +1204,24 @@
 .portal-setting-badge {
   padding: .2rem .55rem;
   border-radius: 999px;
+  font: inherit;
   font-size: .78rem;
   font-weight: 700;
   background: var(--primary-soft);
   color: var(--primary-dark);
   border: 1px solid rgba(var(--primary-rgb), .22);
   white-space: nowrap;
+  cursor: pointer;
+}
+.portal-message-replies {
+  margin-top: .45rem;
+  padding: .35rem .7rem;
+  border-right: 3px solid var(--primary);
+  border-radius: 8px;
+  background: var(--surface-soft);
+}
+.portal-message-replies .portal-item-note {
+  margin: .2rem 0;
 }
 @media (max-width: 760px) {
   .portal-toolbar { flex-direction: column; align-items: stretch; }
