@@ -764,6 +764,26 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     notify('وضعیت تکلیف به‌روزرسانی شد.')
   }
 
+  const deleteTeacherHomework = (hw) => {
+    openModal({
+      title: 'حذف تکلیف/محتوا',
+      desc: `آیا از حذف «${hw.title}» مطمئن هستید؟ ارسال‌های ثبت‌شده برای این تکلیف هم حذف می‌شوند و این کار قابل بازگشت نیست.`,
+      action: 'حذف تکلیف',
+      cancelAction: 'انصراف',
+      danger: true,
+      done: 'تکلیف/محتوا حذف شد.',
+      onConfirm: async () => {
+        if (!isMockMode) {
+          const res = await portalApi.teacher.deleteHomework(hw.id)
+          if (!res.ok) return { ok: false, message: res.message }
+          setTeacherHomework((items) => items.filter((item) => item.id !== hw.id))
+          return
+        }
+        setTeacherHomework((items) => items.filter((item) => item.id !== hw.id))
+      },
+    })
+  }
+
   const openTeacherMessage = (msg) => {
     if (!isMockMode) {
       void portalApi.teacher.markMessageRead(msg.id).then((res) => {
@@ -2544,6 +2564,9 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                           </button>
                           <button type="button" className="btn btn-primary" onClick={() => toggleTeacherHomeworkStatus(hw.id)}>
                             تغییر وضعیت
+                          </button>
+                          <button type="button" className="btn btn-secondary portal-danger-btn" onClick={() => deleteTeacherHomework(hw)}>
+                            حذف
                           </button>
                         </div>
                       </article>

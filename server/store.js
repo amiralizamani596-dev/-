@@ -629,6 +629,21 @@ export function addHomework(user, { title, className, due, subject, note }) {
   return { ok: true, item: mapTeacherHomework(row) }
 }
 
+export function deleteHomework(id) {
+  const row = findHomework(id)
+  if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'تکلیف پیدا نشد.' }
+  db.exec('BEGIN')
+  try {
+    db.prepare('DELETE FROM homework_submissions WHERE homework_id = ?').run(id)
+    db.prepare('DELETE FROM homework WHERE id = ?').run(id)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+  return { ok: true, id }
+}
+
 export function updateHomeworkStatus(id, status) {
   const row = findHomework(id)
   if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'تکلیف پیدا نشد.' }

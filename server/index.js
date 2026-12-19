@@ -36,6 +36,7 @@ import {
   addGrade,
   addHomework,
   updateHomeworkStatus,
+  deleteHomework,
   addStudent,
   updateStudent,
   deleteStudent,
@@ -345,6 +346,12 @@ app.patch('/api/portal/teacher/homework/:id', (req, res) => {
   const session = requireRole(req, res, 'teacher')
   if (!session) return
   sendResult(res, updateHomeworkStatus(req.params.id, req.body?.status))
+})
+
+app.delete('/api/portal/teacher/homework/:id', (req, res) => {
+  const session = requireRole(req, res, 'teacher')
+  if (!session) return
+  sendResult(res, deleteHomework(req.params.id))
 })
 
 app.patch('/api/portal/teacher/messages/:id/read', (req, res) => {
