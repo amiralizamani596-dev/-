@@ -58,6 +58,7 @@ const isProd = process.env.NODE_ENV === 'production'
 const ROLES = ['student', 'teacher', 'admin']
 
 app.disable('etag')
+app.disable('x-powered-by')
 app.use(cors({ origin: true, credentials: true }))
 app.use(express.json())
 app.use(cookieParser())
@@ -178,6 +179,13 @@ app.post('/api/auth/register', async (req, res) => {
 
   if (!role || !ROLES.includes(role)) {
     return res.status(400).json({ ok: false, reason: 'invalid_role', message: 'نقش نامعتبر است.' })
+  }
+  if (role !== 'student') {
+    return res.status(403).json({
+      ok: false,
+      reason: 'role_not_allowed',
+      message: 'ثبت‌نام عمومی فقط برای دانش‌آموزان فعال است؛ حساب دبیر و مدیر را مدیر مدرسه می‌سازد.',
+    })
   }
   if (typeof username !== 'string' || typeof password !== 'string') {
     return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'نام کاربری یا رمز عبور نامعتبر است.' })
