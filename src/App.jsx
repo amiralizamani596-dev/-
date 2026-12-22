@@ -13,6 +13,7 @@ import Footer from './components/Footer'
 import StudentPortal from './components/StudentPortal'
 import LoginPage from './components/LoginPage'
 import StaffAccess from './components/StaffAccess'
+import BrandMark from './components/BrandMark'
 import { SESSION_STORAGE_KEY } from './config/auth'
 import { isMockMode } from './config/app'
 import { getSession, signOut } from './services/session'
@@ -132,6 +133,28 @@ function App() {
   }, [view, studentAuthed, adminAuthed, teacherAuthed])
 
   useEffect(() => {
+    if (view !== 'home') return undefined
+    const nodes = Array.from(document.querySelectorAll('[data-reveal]'))
+    if (!nodes.length) return undefined
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (reduced || typeof IntersectionObserver === 'undefined') return undefined
+    nodes.forEach((node) => node.classList.add('reveal-init'))
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible')
+            observer.unobserve(entry.target)
+          }
+        })
+      },
+      { rootMargin: '0px 0px -6% 0px', threshold: 0.06 },
+    )
+    nodes.forEach((node) => observer.observe(node))
+    return () => observer.disconnect()
+  }, [view])
+
+  useEffect(() => {
     let title = 'مدرسه‌یار | سامانه هوشمند مدیریت مدرسه'
     if (view === 'student-login') title = studentAuthed ? 'پنل دانش‌آموز | مدرسه‌یار' : 'ورود دانش‌آموز | مدرسه‌یار'
     else if (view === 'staff-access') title = 'ورود مدیر یا دبیر | مدرسه‌یار'
@@ -161,9 +184,14 @@ function App() {
   if (!sessionChecked) {
     return (
       <div className="app">
-        <div className="login-page" style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>
-          <div className="card" style={{ padding: '1.25rem 1.5rem', textAlign: 'center', color: 'var(--muted)' }}>
-            در حال بررسی نشست...
+        <div className="app-loading" role="status" aria-live="polite">
+          <div className="app-loading-card">
+            <BrandMark size={56} />
+            <strong>مدرسه‌یار</strong>
+            <span className="app-loading-row">
+              <span className="spinner" aria-hidden="true" />
+              در حال بررسی نشست...
+            </span>
           </div>
         </div>
       </div>

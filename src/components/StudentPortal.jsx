@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { isMockMode } from '../config/app'
 import { getPortalBootstrap, portalApi } from '../services/portal'
 import ThemeToggle from './ThemeToggle'
+import BrandMark from './BrandMark'
+import Icon from './Icon'
 
 function validateUsernameField(value) {
   const t = typeof value === 'string' ? value.trim() : ''
@@ -245,17 +247,50 @@ const quickActions = {
 
 function HeroSlider({ role, onNotify, onNavigate, summary }) {
   const slides = useMemo(() => {
-    const roleLabel = role === 'admin' ? 'مدیر' : role === 'teacher' ? 'دبیر' : 'دانش‌آموز'
     const panelLabel = role === 'admin' ? 'پنل مدیریت' : role === 'teacher' ? 'پنل دبیر' : 'پنل دانش‌آموز'
     const overviewNotify = `${panelLabel} آماده استفاده است.`
+
+    const roleCopy =
+      role === 'admin'
+        ? {
+            tag: 'پنل مدیر',
+            title: 'مدیریت مدرسه، یکپارچه و شفاف',
+            text: 'دانش‌آموزان، کلاس‌ها، اعلان‌ها و گزارش‌های مدرسه را از یک داشبورد مدیریتی ببینید و کنترل کنید.',
+            meta: [
+              { value: '+۲۴', label: 'ابزار مدیریتی' },
+              { value: '۳ نقش', label: 'دسترسی تفکیک‌شده' },
+              { value: '۷/۲۴', label: 'دسترسی آنلاین' },
+            ],
+          }
+        : role === 'teacher'
+          ? {
+              tag: 'پنل دبیر',
+              title: 'کلاس و نمره، منظم‌تر از همیشه',
+              text: 'حضور و غیاب، نمره‌ها، تکالیف و ارتباط آموزشی را سریع ثبت کنید و وقت بیشتری برای تدریس بگذارید.',
+              meta: [
+                { value: '+۲۴', label: 'ابزار آموزشی' },
+                { value: '۳ نقش', label: 'دسترسی تفکیک‌شده' },
+                { value: '۷/۲۴', label: 'دسترسی آنلاین' },
+              ],
+            }
+          : {
+              tag: 'پنل دانش‌آموز',
+              title: 'کلاس، تکلیف و نمره؛ همه در یک نگاه',
+              text: 'برنامه هفتگی، تکالیف، نمرات و اعلان‌های مدرسه را ساده و سریع دنبال کن.',
+              meta: [
+                { value: '+۲۴', label: 'امکان آموزشی' },
+                { value: '۳ نقش', label: 'دسترسی تفکیک‌شده' },
+                { value: '۷/۲۴', label: 'دسترسی آنلاین' },
+              ],
+            }
 
     const slide2 =
       role === 'admin'
         ? {
             id: 2,
             tag: 'ویژه مدیر',
-            title: 'مدیریت یک‌جای فرآیندها و گزارش‌های هوشمند',
-            text: 'مدیر می‌تواند دانش‌آموزان، کلاس‌ها، اعلان‌ها و وضعیت تحصیلی را در یک داشبورد مدیریتی ببیند.',
+            title: 'گزارش‌های هوشمند برای تصمیم‌های سریع‌تر',
+            text: 'وضعیت حضور، نمرات و فعالیت کلاس‌ها را در یک نگاه بررسی کنید و گزارش‌های مدیریتی بگیرید.',
             primary: { label: 'رفتن به نمای کلی مدیریت', target: 'panel', notify: overviewNotify },
             secondary: { label: 'مشاهده امکانات مدیریتی', target: 'services', notify: 'امکانات مدیریتی نمایش داده شد.' },
             tone: 'tone-b',
@@ -264,8 +299,8 @@ function HeroSlider({ role, onNotify, onNavigate, summary }) {
           ? {
               id: 2,
               tag: 'ویژه دبیر',
-              title: 'مدیریت کلاس، نمره و تکالیف در یک پنل',
-              text: 'دبیر می‌تواند حضور و غیاب، نمره‌ها، تکالیف و ارتباط آموزشی را سریع و منظم ثبت و پیگیری کند.',
+              title: 'ثبت سریع حضور، نمره و تکالیف',
+              text: 'همه ابزارهای کلاس در چند کلیک؛ از ثبت غیبت و نمره تا ارسال تکلیف و پیام به خانواده‌ها.',
               primary: { label: 'رفتن به نمای کلی کلاس‌ها', target: 'panel', notify: overviewNotify },
               secondary: { label: 'مشاهده ابزارهای تدریس', target: 'services', notify: 'ابزارهای تدریس نمایش داده شد.' },
               tone: 'tone-b',
@@ -274,7 +309,7 @@ function HeroSlider({ role, onNotify, onNavigate, summary }) {
               id: 2,
               tag: 'ویژه دانش‌آموز',
               title: 'پیگیری پیشرفت درسی با گزارش‌های شفاف',
-              text: 'دانش‌آموز می‌تواند وضعیت درس‌ها، حضور و غیاب، تکالیف و پیام‌های مدرسه را هر زمان بررسی کند.',
+              text: 'وضعیت درس‌ها، حضور و غیاب، تکالیف و پیام‌های مدرسه را هر زمان که بخواهی بررسی کن.',
               primary: { label: 'رفتن به نمای کلی وضعیت تحصیلی', target: 'panel', notify: overviewNotify },
               secondary: { label: 'مشاهده کارت‌های امکانات', target: 'services', notify: 'کارت‌های امکانات نمایش داده شد.' },
               tone: 'tone-b',
@@ -283,17 +318,18 @@ function HeroSlider({ role, onNotify, onNavigate, summary }) {
     return [
       {
         id: 1,
-        tag: 'مدیریت یکپارچه',
-        title: `همه امور مدرسه از نگاه ${roleLabel} در یک پنل مدرن`,
-        text: 'ابزارها و اطلاعات مهم روزانه را ساده، سریع و یکپارچه در دسترس داشته باشید.',
+        tag: roleCopy.tag,
+        title: roleCopy.title,
+        text: roleCopy.text,
         primary: { label: 'رفتن به بخش امکانات', target: 'services', notify: 'بخش امکانات سامانه نمایش داده شد.' },
         secondary: { label: 'رفتن به پنل کاربری', target: 'panel', notify: `${panelLabel} نمایش داده شد.` },
         tone: 'tone-a',
+        meta: roleCopy.meta,
       },
       slide2,
       {
         id: 3,
-        tag: 'ارتباط سریع',
+        tag: 'ارتباط و پشتیبانی',
         title: 'ارتباط مؤثر میان دانش‌آموز، دبیر، مدیر و خانواده',
         text: 'اعلان‌های به‌موقع و رابط کاربری ساده، جریان آموزش و اطلاع‌رسانی را روان‌تر می‌کند.',
         primary: { label: 'رفتن به دسترسی‌های سریع', target: 'panel', notify: 'بخش دسترسی‌های سریع نمایش داده شد.' },
@@ -304,42 +340,60 @@ function HeroSlider({ role, onNotify, onNavigate, summary }) {
   }, [role])
 
   const [index, setIndex] = useState(0)
+  const [paused, setPaused] = useState(false)
 
   useEffect(() => {
-    const timer = setInterval(() => setIndex((i) => (i + 1) % slides.length), 5500)
+    if (paused) return undefined
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return undefined
+    }
+    const timer = setInterval(() => setIndex((i) => (i + 1) % slides.length), 6500)
     return () => clearInterval(timer)
-  }, [slides.length])
+  }, [slides.length, paused, role])
 
   const goSlide = (dir) => setIndex((i) => (i + dir + slides.length) % slides.length)
   const current = slides[index]
+  const metaItems =
+    current.meta || [
+      { value: '+۲۴', label: 'امکان آموزشی' },
+      { value: '۳ نقش', label: 'دسترسی تفکیک‌شده' },
+      { value: '۷/۲۴', label: 'دسترسی آنلاین' },
+    ]
 
   return (
-    <section className="portal-hero">
+    <section
+      className="portal-hero"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
+    >
       <div className="container">
         <div className={`portal-hero-slide ${current.tone}`}>
           <div className="portal-hero-content">
-            <span className="portal-badge">{current.tag}</span>
+            <span className="portal-badge"><Icon name="sparkles" size={15} />{current.tag}</span>
             <h1>{current.title}</h1>
             <p>{current.text}</p>
             <div className="portal-hero-actions">
               <button className="btn btn-primary" type="button" onClick={() => { onNavigate?.(current.primary.target); onNotify?.(current.primary.notify) }} title={current.primary.notify}>
-                {current.primary.label}
+                <span>{current.primary.label}</span>
+                <Icon name="arrowLeft" size={18} />
               </button>
               <button className="btn btn-secondary" type="button" onClick={() => { onNavigate?.(current.secondary.target); onNotify?.(current.secondary.notify) }} title={current.secondary.notify}>
-                {current.secondary.label}
+                <span>{current.secondary.label}</span>
               </button>
             </div>
             <div className="portal-hero-meta">
-              <div><strong>+۲۴</strong><span>امکان آموزشی</span></div>
-              <div><strong>۳ نقش</strong><span>دانش‌آموز، دبیر و مدیر</span></div>
-              <div><strong>۷/۲۴</strong><span>دسترسی آنلاین</span></div>
+              {metaItems.map((m) => (
+                <div key={m.label}><strong>{m.value}</strong><span>{m.label}</span></div>
+              ))}
             </div>
           </div>
           <div className="portal-hero-visual" aria-hidden="true">
             <div className="portal-orb o1" />
             <div className="portal-orb o2" />
             <div className="portal-glass main">
-              <h3>داشبورد امروز</h3>
+              <h3><Icon name="activity" size={16} />داشبورد امروز</h3>
               <ul>
                 {(Array.isArray(summary) && summary.length
                   ? summary
@@ -357,7 +411,7 @@ function HeroSlider({ role, onNotify, onNavigate, summary }) {
           </div>
         </div>
         <div className="portal-slider-controls">
-          <button type="button" onClick={() => goSlide(-1)} aria-label="اسلاید قبلی">‹</button>
+          <button type="button" onClick={() => goSlide(-1)} aria-label="اسلاید قبلی"><Icon name="chevronLeft" size={18} /></button>
           <div className="portal-dots" role="group" aria-label="اسلایدها">
             {slides.map((s, i) => (
               <button
@@ -370,7 +424,7 @@ function HeroSlider({ role, onNotify, onNavigate, summary }) {
               />
             ))}
           </div>
-          <button type="button" onClick={() => goSlide(1)} aria-label="اسلاید بعدی">›</button>
+          <button type="button" onClick={() => goSlide(1)} aria-label="اسلاید بعدی" className="portal-slider-next"><Icon name="chevronLeft" size={18} /></button>
         </div>
       </div>
     </section>
@@ -435,6 +489,9 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   const modalSubmittingRef = useRef(false)
   const lastFocusRef = useRef(null)
   const panelRef = useRef(null)
+  const portalMainRef = useRef(null)
+  const sectionNavRef = useRef(null)
+  const activeLinkRef = useRef(null)
   const didMountSectionRef = useRef(false)
 
   const isAdmin = role === 'admin'
@@ -453,6 +510,30 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     : isTeacher
       ? 'مجموعه‌ای از ابزارهای کاربردی برای دبیر جهت مدیریت کلاس، نمرات و تکالیف.'
       : 'مجموعه‌ای از ابزارهای کاربردی برای دانش‌آموز با طراحی مدرن و دسترسی سریع.'
+  const sectionTitle = isAdmin
+    ? 'مدیریت هوشمند امور مدرسه'
+    : isTeacher
+      ? 'ابزارهای تدریس، منظم و در دسترس'
+      : 'ابزارهای کلاس، در یک نگاه'
+  const cardIcons = {
+    'برنامه هفتگی': 'calendar',
+    'تکالیف و پروژه‌ها': 'clipboard',
+    'کارنامه و نمرات': 'chart',
+    'حضور و غیاب': 'checkCircle',
+    'اعلان‌ها و پیام‌ها': 'bell',
+    'تقویم آموزشی': 'calendar',
+    'مدیریت دانش‌آموزان': 'users',
+    'مدیریت کلاس‌ها': 'layers',
+    'گزارش‌گیری عملکرد': 'chart',
+    'ارسال اعلان': 'bell',
+    'کنترل نمرات': 'checkCircle',
+    'مدیریت کاربران': 'settings',
+    'ثبت حضور و غیاب': 'checkCircle',
+    'ثبت نمرات': 'chart',
+    'تکالیف و محتوا': 'clipboard',
+    'ارتباط با اولیا و مدیر': 'message',
+    'گزارش عملکرد کلاس': 'chart',
+  }
   const portalSections = useMemo(() => {
     if (role === 'teacher') {
       return [
@@ -1879,17 +1960,34 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
 
   useEffect(() => {
     if (!didMountSectionRef.current) {
-      didMountSectionRef.current = true
+      didMountSectionRef.current = activeSection
       return
     }
-    const heading = panelRef.current?.querySelector('.section-title')
+    if (didMountSectionRef.current === activeSection) return
+    didMountSectionRef.current = activeSection
+    const nav = sectionNavRef.current
+    if (nav && typeof nav.scrollIntoView === 'function') {
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      nav.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' })
+    }
+    const heading = portalMainRef.current?.querySelector('.portal-section .section-head h2')
     if (heading instanceof HTMLElement) {
       heading.tabIndex = -1
       heading.focus({ preventScroll: true })
-      const panel = panelRef.current
-      if (panel) panel.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
   }, [activeSection])
+
+  useEffect(() => {
+    const link = activeLinkRef.current
+    const nav = sectionNavRef.current
+    if (!link || !nav || nav.scrollWidth <= nav.clientWidth + 4) return
+    const navRect = nav.getBoundingClientRect()
+    const linkRect = link.getBoundingClientRect()
+    const delta = linkRect.left + linkRect.width / 2 - (navRect.left + navRect.width / 2)
+    if (Math.abs(delta) < 8) return
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    nav.scrollTo({ left: nav.scrollLeft + delta, behavior: reduced ? 'auto' : 'smooth' })
+  }, [activeSection, role])
 
   useEffect(() => {
     const welcomeMessage =
@@ -1908,29 +2006,33 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       <header className="portal-header site-header">
         <div className="container nav-wrap">
           <button type="button" className="brand portal-brand" onClick={onBack} title="بازگشت به صفحه اصلی">
-            <span className="brand-mark" aria-hidden="true">م</span>
+            <span className="brand-mark" aria-hidden="true"><BrandMark size={40} /></span>
             <span className="brand-text">
               <strong>مدرسه‌یار</strong>
               <small>{headerSmall}</small>
             </span>
           </button>
           <div className="portal-header-actions">
-            <span className="eyebrow" style={{ margin: 0 }}>{panelEyebrow}</span>
+            <span className="eyebrow portal-role-chip">{panelEyebrow}</span>
             <ThemeToggle />
-            <button type="button" className="btn btn-secondary" onClick={onBack} title="خروج از حساب و بازگشت به صفحه اصلی سایت" aria-label="خروج از حساب و بازگشت به سایت">خروج از حساب</button>
+            <button type="button" className="btn btn-secondary portal-logout-btn" onClick={onBack} title="خروج از حساب و بازگشت به صفحه اصلی سایت" aria-label="خروج از حساب و بازگشت به سایت">
+              <Icon name="logout" size={17} />
+              <span className="portal-logout-text">خروج از حساب</span>
+            </button>
           </div>
         </div>
       </header>
 
-      <main id="portal-main">
+      <main id="portal-main" ref={portalMainRef}>
         <HeroSlider key={role} role={role} onNotify={notify} onNavigate={scrollToId} summary={heroSummary} />
 
-        <nav className="portal-section-nav" aria-label="بخش‌های پنل">
+        <nav className="portal-section-nav" aria-label="بخش‌های پنل" ref={sectionNavRef}>
           <div className="container">
             <div className="portal-section-nav-inner card">
               {portalSections.map((s) => (
                 <button
                   key={s.id}
+                  ref={activeSection === s.id ? activeLinkRef : undefined}
                   type="button"
                   className={`portal-section-link ${activeSection === s.id ? 'active' : ''}`}
                   onClick={() => setActiveSection(s.id)}
@@ -1987,16 +2089,17 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
             <section id="services" className="section portal-section">
               <div className="container">
                 <div className="section-head">
-                  <span className="eyebrow">امکانات سامانه</span>
-                  <h2>مدیریت هوشمند امور مدرسه</h2>
+                  <span className="eyebrow"><Icon name="sparkles" size={15} />امکانات پنل</span>
+                  <h2>{sectionTitle}</h2>
                   <p>{sectionDesc}</p>
                 </div>
                 <div className="grid portal-cards-grid">
                   {cards.map((card) => (
                     <article key={card.title} className="card portal-info-card">
                       <div className="portal-info-top">
+                        <span className="portal-info-icon" aria-hidden="true"><Icon name={cardIcons[card.title] || 'sparkles'} size={20} /></span>
                         <h3>{card.title}</h3>
-                        <span>{card.meta}</span>
+                        <span className="portal-info-meta">{card.meta}</span>
                       </div>
                       <p>{card.desc}</p>
                       <button
@@ -2102,7 +2205,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                           aria-label={item.title}
                         >
                           <span>{item.title}</span>
-                          <span className="portal-quick-arrow" aria-hidden="true">‹</span>
+                          <span className="portal-quick-arrow" aria-hidden="true"><Icon name="chevronLeft" size={17} /></span>
                         </button>
                       </li>
                     ))}

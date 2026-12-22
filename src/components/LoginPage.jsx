@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { signIn, signUp } from '../services/session'
 import { isMockMode } from '../config/app'
 import ThemeToggle from './ThemeToggle'
+import BrandMark from './BrandMark'
+import Icon from './Icon'
 
 function getPasswordStrength(password) {
   if (!password) return { score: 0, label: '' }
@@ -183,7 +185,7 @@ export default function LoginPage({
       <header className="login-topbar">
         <div className="container login-topbar-inner">
           <button type="button" className="brand login-brand" onClick={onBack} title="بازگشت به صفحه اصلی">
-            <span className="brand-mark" aria-hidden="true">م</span>
+            <span className="brand-mark" aria-hidden="true"><BrandMark size={42} /></span>
             <span className="brand-text">
               <strong>مدرسه‌یار</strong>
               <small>سامانه هوشمند مدیریت مدرسه</small>
@@ -191,8 +193,9 @@ export default function LoginPage({
           </button>
           <div className="login-topbar-actions">
             <ThemeToggle />
-            <button type="button" className="btn btn-secondary login-back-btn" onClick={onBack}>
-              {backLabel}
+            <button type="button" className="btn btn-secondary login-back-btn" onClick={onBack} aria-label={backLabel} title={backLabel}>
+              <Icon name="arrowLeft" size={17} />
+              <span className="login-back-text">{backLabel}</span>
             </button>
           </div>
         </div>
@@ -253,6 +256,9 @@ export default function LoginPage({
                   name="username"
                   autoComplete="username"
                   inputMode="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck="false"
                   placeholder="نام کاربری خود را وارد کنید"
                   value={username}
                   onChange={(e) => handleChange('username', e.target.value)}
@@ -285,9 +291,10 @@ export default function LoginPage({
                     className="login-toggle-pass"
                     onClick={() => setShowPassword((v) => !v)}
                     aria-label={showPassword ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور'}
+                    aria-pressed={showPassword}
                     title={showPassword ? 'پنهان کردن رمز عبور' : 'نمایش رمز عبور'}
                   >
-                    {showPassword ? 'پنهان' : 'نمایش'}
+                    <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
                   </button>
                 </div>
                 {fieldErrors.password && (
@@ -323,7 +330,10 @@ export default function LoginPage({
                     {isSignup ? 'در حال ساخت حساب...' : 'در حال بررسی...'}
                   </>
                 ) : (
-                  isSignup ? 'ساخت حساب' : submitLabel
+                  <>
+                    <span>{isSignup ? 'ساخت حساب' : submitLabel}</span>
+                    <Icon name="arrowLeft" size={18} />
+                  </>
                 )}
               </button>
             </form>
@@ -339,11 +349,15 @@ export default function LoginPage({
 
           <aside className="login-side" aria-hidden="true">
             <div className="login-side-card">
+              <div className="login-side-brand">
+                <BrandMark size={34} />
+                <span>مدرسه‌یار</span>
+              </div>
               <div className="login-side-badge">{sideBadge}</div>
               <h2>{sideTitle}</h2>
               <ul className="login-side-list">
                 {sideItems.map((item) => (
-                  <li key={item}>{item}</li>
+                  <li key={item}><span className="login-side-check"><Icon name="check" size={14} strokeWidth={2.6} /></span><span>{item}</span></li>
                 ))}
               </ul>
               <div className="login-side-stats">
