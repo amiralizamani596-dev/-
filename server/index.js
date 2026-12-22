@@ -1,4 +1,3 @@
-import cors from 'cors'
 import express from 'express'
 import cookieParser from 'cookie-parser'
 import {
@@ -70,11 +69,79 @@ const SESSION_TTL_MS = 1000 * 60 * 60 * 12 // 12 hours
 const isProd = process.env.NODE_ENV === 'production'
 const ROLES = ['student', 'teacher', 'admin']
 
+function normalizeOrigin(origin) {
+  try {
+    const url = new URL(String(origin).trim())
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+    return url.origin
+  } catch {
+    return null
+  }
+}
+
+const allowedOrigins = new Set(
+  (process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((origin) => normalizeOrigin(origin))
+    .filter(Boolean),
+)
+
+function isPrivateHost(hostname) {
+  return (
+    hostname === 'localhost' ||
+    hostname === '127.0.0.1' ||
+    hostname === '[::1]' ||
+    /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(hostname) ||
+    /^169\.254\./.test(hostname)
+  )
+}
+
+function resolveAllowedOrigin(origin, req) {
+  const normalized = normalizeOrigin(origin)
+  if (!normalized) return null
+  if (allowedOrigins.has(normalized)) return normalized
+
+  const url = new URL(normalized)
+
+  // Same-origin requests (for example when the backend serves the frontend itself).
+  const host = req.headers.host
+  if (host && url.host.toLowerCase() === String(host).toLowerCase()) return normalized
+
+  // Outside production allow local/LAN origins so Vite dev server on localhost or LAN works.
+  if (!isProd && isPrivateHost(url.hostname)) return normalized
+  return null
+}
+
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' https://fonts.gstatic.com data:",
+  "img-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ')
+
 app.disable('etag')
 app.disable('x-powered-by')
 // Behind a reverse proxy (nginx, etc.) set TRUST_PROXY=1 so req.ip is the real client IP.
 if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1)
-app.use(cors({ origin: true, credentials: true }))
+
+// Baseline security headers.
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('X-Frame-Options', 'DENY')
+  res.setHeader('Referrer-Policy', 'no-referrer')
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()')
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+  res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY)
+  if (isProd) res.setHeader('Strict-Transport-Security', 'max-age=31536000')
+  next()
+})
+
 app.use(express.json({ limit: '100kb' }))
 app.use((req, res, next) => {
   if (req.body !== undefined && !isPlainObject(req.body)) {
@@ -108,6 +175,32 @@ app.use('/api', (req, res, next) => {
     console.log(`[api] ${req.method} ${req.originalUrl} -> ${res.statusCode}${role} client=${client} ${cookie} ${Date.now() - startedAt}ms`)
   })
   next()
+})
+
+// Restrict cross-origin browser requests to trusted origins only.
+app.use((req, res, next) => {
+  const origin = req.headers.origin
+  res.setHeader('Vary', 'Origin')
+  if (!origin) return next()
+
+  const allowedOrigin = resolveAllowedOrigin(origin, req)
+  if (!allowedOrigin) {
+    return res.status(403).json({
+      ok: false,
+      reason: 'origin_not_allowed',
+      message: 'درخواست از این مبدأ مجاز نیست.',
+    })
+  }
+
+  res.setHeader('Access-Control-Allow-Origin', allowedOrigin)
+  res.setHeader('Access-Control-Allow-Credentials', 'true')
+  if (req.method === 'OPTIONS') {
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
+    res.setHeader('Access-Control-Max-Age', '600')
+    return res.status(204).end()
+  }
+  return next()
 })
 
 function cookieOptions() {
