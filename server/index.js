@@ -1,5 +1,10 @@
+import './loadEnv.js'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import express from 'express'
 import cookieParser from 'cookie-parser'
+import { startBackupScheduler } from './backup.js'
 import {
   findUser,
   findUserById,
@@ -62,12 +67,22 @@ import {
   clearLoginFailures,
 } from './rateLimit.js'
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const app = express()
 const PORT = Number(process.env.PORT || 3001)
 const SESSION_COOKIE = 'madreseyar_session'
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12 // 12 hours
 const isProd = process.env.NODE_ENV === 'production'
 const ROLES = ['student', 'teacher', 'admin']
+
+// Vite build output. The backend serves it when present (single-server / hosted mode);
+// `npm run dev` keeps using Vite directly and is unaffected.
+const DIST_DIR = process.env.DIST_DIR ? path.resolve(process.env.DIST_DIR) : path.join(__dirname, '..', 'dist')
+const DIST_INDEX = path.join(DIST_DIR, 'index.html')
+
+function isApiPath(reqPath) {
+  return reqPath === '/api' || reqPath.startsWith('/api/')
+}
 
 function normalizeOrigin(origin) {
   try {
@@ -751,6 +766,37 @@ app.delete('/api/portal/admin/users/:id', (req, res) => {
   return res.json({ ok: true, id: target.id })
 })
 
+// --- Built frontend (single-server / hosted mode) ---
+// Serves dist/ for non-API GET/HEAD requests with SPA fallback to index.html.
+// API routes are registered above and /api is never handled here.
+const distStatic = express.static(DIST_DIR, {
+  index: false,
+  fallthrough: true,
+  setHeaders(res, filePath) {
+    const normalized = filePath.replace(/\\/g, '/')
+    res.setHeader(
+      'Cache-Control',
+      normalized.includes('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+    )
+  },
+})
+
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next()
+  if (isApiPath(req.path)) return next()
+  distStatic(req, res, next)
+})
+
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next()
+  if (isApiPath(req.path)) return next()
+  // Missing files with an extension (e.g. /assets/old.js, /favicon.ico) fall through to 404.
+  if (path.extname(req.path)) return next()
+  if (!fs.existsSync(DIST_INDEX)) return next()
+  res.setHeader('Cache-Control', 'no-cache')
+  return res.sendFile(DIST_INDEX)
+})
+
 app.use((req, res) => {
   res.status(404).json({ ok: false, reason: 'not_found', path: req.path })
 })
@@ -770,4 +816,10 @@ app.use((err, _req, res, next) => {
 
 app.listen(PORT, () => {
   console.log(`[madreseyar-server] listening on http://localhost:${PORT} (sqlite: ${DB_FILE})`)
+  if (fs.existsSync(DIST_INDEX)) {
+    console.log(`[madreseyar-server] serving frontend build from ${DIST_DIR}`)
+  } else {
+    console.log(`[madreseyar-server] frontend build not found at ${DIST_DIR} (run "npm run build" for single-server mode)`)
+  }
+  startBackupScheduler()
 })
