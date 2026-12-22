@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs'
 import { db, DB_FILE } from './db.js'
+import { validateText, validatePhone, validateBoolean } from './validation.js'
 
 const SALT_ROUNDS = 10
 export const VALID_ROLES = ['student', 'teacher', 'admin']
@@ -241,20 +242,20 @@ export function deleteUser(id) {
 
 export function updateProfile(username, { displayName, phone } = {}) {
   const target = findUser(username)
-  if (!target) return { ok: false, reason: 'not_found' }
+  if (!target) return { ok: false, reason: 'not_found', message: 'کاربر پیدا نشد.' }
 
   let nextName = target.displayName
   if (displayName !== undefined) {
-    if (typeof displayName !== 'string' || displayName.trim().length < 2) {
-      return { ok: false, reason: 'invalid_payload' }
-    }
-    nextName = displayName.trim().slice(0, 80)
+    const check = validateText(displayName, { label: 'نام نمایشی', min: 2, max: 80 })
+    if (!check.ok) return check
+    nextName = check.value
   }
 
   let nextPhone = target.phone
   if (phone !== undefined) {
-    if (typeof phone !== 'string') return { ok: false, reason: 'invalid_payload' }
-    nextPhone = phone.trim().slice(0, 30)
+    const check = validatePhone(phone, { label: 'شماره تماس' })
+    if (!check.ok) return check
+    nextPhone = check.value
   }
 
   db.prepare('UPDATE users SET display_name = ?, phone = ? WHERE id = ?').run(nextName, nextPhone, target.id)
@@ -271,10 +272,20 @@ export function updateProfile(username, { displayName, phone } = {}) {
 
 export function updateSettings(username, patch = {}) {
   const target = findUser(username)
-  if (!target) return { ok: false, reason: 'not_found' }
+  if (!target) return { ok: false, reason: 'not_found', message: 'کاربر پیدا نشد.' }
+
+  if (patch.notifications !== undefined) {
+    const check = validateBoolean(patch.notifications, { label: 'تنظیم اعلان‌ها' })
+    if (!check.ok) return check
+  }
+  if (patch.summary !== undefined) {
+    const check = validateBoolean(patch.summary, { label: 'تنظیم خلاصه' })
+    if (!check.ok) return check
+  }
+
   const next = {
-    notifications: patch.notifications === undefined ? target.settings.notifications : Boolean(patch.notifications),
-    summary: patch.summary === undefined ? target.settings.summary : Boolean(patch.summary),
+    notifications: patch.notifications === undefined ? target.settings.notifications : patch.notifications,
+    summary: patch.summary === undefined ? target.settings.summary : patch.summary,
   }
   db.prepare('UPDATE users SET settings = ? WHERE id = ?').run(JSON.stringify(next), target.id)
   return { ok: true, user: { ...target, settings: next }, settings: next }

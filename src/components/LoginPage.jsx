@@ -7,8 +7,21 @@ function getPasswordStrength(password) {
   if (!password) return { score: 0, label: '' }
   let score = 1
   if (password.length >= 8) score += 1
-  if ((/[A-Za-z]/.test(password) && /\d/.test(password)) || /[^A-Za-z0-9]/.test(password)) score += 1
+  if (/\p{L}/u.test(password) && /\p{N}/u.test(password)) score += 1
   return { score, label: score === 1 ? 'ضعیف' : score === 2 ? 'متوسط' : 'قوی' }
+}
+
+function validateSignupPassword(password, username = '') {
+  if (!password) return 'رمز عبور را وارد کنید.'
+  if (password.length < 8) return 'رمز عبور باید حداقل ۸ نویسه باشد.'
+  if (new TextEncoder().encode(password).length > 72) return 'رمز عبور بیش از حد طولانی است.'
+  if (!/\p{L}/u.test(password) || !/\p{N}/u.test(password)) {
+    return 'رمز عبور باید شامل حرف و عدد باشد.'
+  }
+  if (username && password.toLowerCase() === username.trim().toLowerCase()) {
+    return 'رمز عبور نباید با نام کاربری یکسان باشد.'
+  }
+  return ''
 }
 
 export default function LoginPage({
@@ -52,14 +65,20 @@ export default function LoginPage({
     if (name === 'username') {
       const u = typeof value === 'string' ? value.trim() : ''
       if (!u) return 'نام کاربری را وارد کنید.'
-      if (signup && u.length < 3) return 'نام کاربری باید حداقل ۳ نویسه باشد.'
-      if (signup && /\s/.test(u)) return 'نام کاربری نباید فاصله داشته باشد.'
+      if (signup) {
+        if ([...u].length < 3) return 'نام کاربری باید حداقل ۳ نویسه باشد.'
+        if ([...u].length > 32) return 'نام کاربری نباید بیشتر از ۳۲ نویسه باشد.'
+        if (/\s/.test(u)) return 'نام کاربری نباید فاصله داشته باشد.'
+        if (!/^[\p{L}\p{N}._-]+$/u.test(u)) {
+          return 'نام کاربری فقط می‌تواند شامل حرف، عدد و نویسه‌های . _ - باشد.'
+        }
+      }
       return ''
     }
     if (name === 'password') {
       const p = typeof value === 'string' ? value : ''
       if (!p) return 'رمز عبور را وارد کنید.'
-      if (signup && p.length < 4) return 'رمز عبور باید حداقل ۴ نویسه باشد.'
+      if (signup) return validateSignupPassword(p, username)
       return ''
     }
     return ''
@@ -123,19 +142,28 @@ export default function LoginPage({
         onSuccess?.(result)
       } else if (result?.reason === 'invalid_credentials') {
         setError('نام کاربری یا رمز عبور نادرست است.')
+      } else if (result?.reason === 'too_many_attempts') {
+        setError(result.message || 'تعداد تلاش‌های ناموفق بیش از حد مجاز است. کمی بعد دوباره تلاش کنید.')
       } else if (result?.reason === 'account_disabled') {
         setError(result.message || 'حساب کاربری شما غیرفعال شده است. با مدیر مدرسه تماس بگیرید.')
       } else if (result?.reason === 'username_taken') {
         setError('این نام کاربری قبلاً ثبت شده است. نام دیگری انتخاب کنید.')
-      } else if (result?.reason === 'username_too_short') {
-        setFieldErrors((prev) => ({ ...prev, username: 'نام کاربری باید حداقل ۳ نویسه باشد.' }))
-        setError(result.message || 'نام کاربری باید حداقل ۳ نویسه باشد.')
+      } else if (result?.reason === 'username_too_short' || result?.reason === 'username_too_long') {
+        const msg = result.message || 'نام کاربری نامعتبر است.'
+        setFieldErrors((prev) => ({ ...prev, username: msg }))
+        setError(msg)
       } else if (result?.reason === 'password_too_short') {
-        setFieldErrors((prev) => ({ ...prev, password: 'رمز عبور باید حداقل ۴ نویسه باشد.' }))
-        setError(result.message || 'رمز عبور باید حداقل ۴ نویسه باشد.')
+        const msg = result.message || 'رمز عبور باید حداقل ۸ نویسه باشد.'
+        setFieldErrors((prev) => ({ ...prev, password: msg }))
+        setError(msg)
+      } else if (result?.reason === 'password_weak' || result?.reason === 'password_too_long') {
+        const msg = result.message || 'رمز عبور نامعتبر است.'
+        setFieldErrors((prev) => ({ ...prev, password: msg }))
+        setError(msg)
       } else if (result?.reason === 'invalid_username') {
-        setFieldErrors((prev) => ({ ...prev, username: 'نام کاربری نباید فاصله داشته باشد.' }))
-        setError(result.message || 'نام کاربری نباید فاصله داشته باشد.')
+        const msg = result.message || 'نام کاربری نامعتبر است.'
+        setFieldErrors((prev) => ({ ...prev, username: msg }))
+        setError(msg)
       } else if (result?.message) {
         setError(result.message)
       } else {
@@ -245,7 +273,7 @@ export default function LoginPage({
                     type={showPassword ? 'text' : 'password'}
                     name="password"
                     autoComplete={isSignup ? 'new-password' : 'current-password'}
-                    placeholder={isSignup ? 'یک رمز عبور بسازید (حداقل ۴ نویسه)' : 'رمز عبور خود را وارد کنید'}
+                    placeholder={isSignup ? 'یک رمز بسازید (حداقل ۸ نویسه شامل حرف و عدد)' : 'رمز عبور خود را وارد کنید'}
                     value={password}
                     onChange={(e) => handleChange('password', e.target.value)}
                     onBlur={() => handleBlur('password')}
@@ -272,7 +300,7 @@ export default function LoginPage({
                         <span key={n} className={n <= passwordStrength.score ? `is-on s${passwordStrength.score}` : ''} />
                       ))}
                     </div>
-                    <small>{password ? `قدرت رمز: ${passwordStrength.label}` : 'رمز قوی‌تر امنیت حساب را بیشتر می‌کند.'}</small>
+                    <small>{password ? `قدرت رمز: ${passwordStrength.label}` : 'حداقل ۸ نویسه، شامل حرف و عدد.'}</small>
                   </div>
                 )}
               </label>

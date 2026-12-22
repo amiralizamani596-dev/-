@@ -3,6 +3,31 @@ import { isMockMode } from '../config/app'
 import { getPortalBootstrap, portalApi } from '../services/portal'
 import ThemeToggle from './ThemeToggle'
 
+function validateUsernameField(value) {
+  const t = typeof value === 'string' ? value.trim() : ''
+  if (!t) return 'نام کاربری الزامی است.'
+  if ([...t].length < 3) return 'نام کاربری باید حداقل ۳ نویسه باشد.'
+  if ([...t].length > 32) return 'نام کاربری نباید بیشتر از ۳۲ نویسه باشد.'
+  if (/\s/.test(t)) return 'نام کاربری نباید فاصله داشته باشد.'
+  if (!/^[\p{L}\p{N}._-]+$/u.test(t)) {
+    return 'نام کاربری فقط می‌تواند شامل حرف، عدد و نویسه‌های . _ - باشد.'
+  }
+  return ''
+}
+
+function validateStrongPassword(password, username = '') {
+  if (!password) return 'رمز عبور را وارد کنید.'
+  if (password.length < 8) return 'رمز عبور باید حداقل ۸ نویسه باشد.'
+  if (new TextEncoder().encode(password).length > 72) return 'رمز عبور بیش از حد طولانی است.'
+  if (!/\p{L}/u.test(password) || !/\p{N}/u.test(password)) {
+    return 'رمز عبور باید شامل حرف و عدد باشد.'
+  }
+  if (username && password.toLowerCase() === username.trim().toLowerCase()) {
+    return 'رمز عبور نباید با نام کاربری یکسان باشد.'
+  }
+  return ''
+}
+
 const studentCards = [
   { title: 'برنامه هفتگی', desc: 'مشاهده کلاس‌ها، ساعت برگزاری و معلم هر درس.', meta: '۴ کلاس امروز' },
   { title: 'تکالیف و پروژه‌ها', desc: 'پیگیری تکالیف در جریان، موعد تحویل و وضعیت ارسال.', meta: '۳ تکلیف فعال' },
@@ -1059,22 +1084,17 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
           label: 'نام کاربری',
           placeholder: 'مثلاً ali.rezaei',
           required: true,
-          hint: 'حداقل ۳ نویسه و بدون فاصله؛ برای ورود به سامانه استفاده می‌شود.',
-          validate: (value) => {
-            const t = value.trim()
-            if (t.length < 3) return 'نام کاربری باید حداقل ۳ نویسه باشد.'
-            if (/\s/.test(t)) return 'نام کاربری نباید فاصله داشته باشد.'
-            return ''
-          },
+          hint: '۳ تا ۳۲ نویسه بدون فاصله؛ فقط حرف، عدد و . _ - مجاز است.',
+          validate: (value) => validateUsernameField(value),
         },
         {
           name: 'password',
           label: 'رمز عبور',
           type: 'password',
-          placeholder: 'حداقل ۴ نویسه',
+          placeholder: 'حداقل ۸ نویسه شامل حرف و عدد',
           required: true,
           hint: 'رمز عبور به‌صورت امن (هش bcrypt) ذخیره می‌شود و در پیش‌نویس نگه داشته نمی‌شود.',
-          validate: (value) => (value.length < 4 ? 'رمز عبور باید حداقل ۴ نویسه باشد.' : ''),
+          validate: (value, allValues) => validateStrongPassword(value, allValues?.username || ''),
         },
         {
           name: 'role',
@@ -1190,10 +1210,10 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
           name: 'password',
           label: 'رمز عبور جدید',
           type: 'password',
-          placeholder: 'حداقل ۴ نویسه',
+          placeholder: 'حداقل ۸ نویسه شامل حرف و عدد',
           required: true,
           hint: 'کاربر با رمز جدید وارد می‌شود و نشست‌های قبلی او بسته می‌شوند.',
-          validate: (value) => (value.length < 4 ? 'رمز عبور باید حداقل ۴ نویسه باشد.' : ''),
+          validate: (value) => validateStrongPassword(value, user.username),
         },
       ],
       onConfirm: async (values) => {

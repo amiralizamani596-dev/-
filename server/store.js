@@ -1,9 +1,11 @@
 import crypto from 'node:crypto'
 import { db, deliverAnnouncement, rolesForAudience, getMeta, setMeta, getWeeklySchedule } from './db.js'
 import { findUser, normalizeUsername, publicProfile } from './users.js'
+import { validateText, validatePhone } from './validation.js'
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12 // 12 hours
 const ALLOWED_ATTENDANCE = new Set(['present', 'absent', 'late'])
+const STUDENT_STATUSES = new Set(['active', 'leave', 'transferred'])
 const HOMEWORK_STATUSES = ['active', 'review', 'closed']
 const FA_DIGITS = '۰۱۲۳۴۵۶۷۸۹'
 
@@ -465,7 +467,11 @@ export function submitHomework(username, homeworkId, { note } = {}) {
     return { ok: false, status: 403, reason: 'forbidden', message: 'این تکلیف برای کلاس شما نیست.' }
   }
 
-  const visitNote = typeof note === 'string' ? note.trim() : ''
+  const noteCheck = validateText(note, { label: 'متن توضیح', max: 1000, required: false })
+  if (!noteCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: noteCheck.message }
+  }
+  const visitNote = noteCheck.value
   const submittedAt = new Date().toISOString()
   db.prepare(`
     INSERT INTO homework_submissions (homework_id, username, status, note, submitted_at)
@@ -496,11 +502,11 @@ export function replyToMessage(role, username, messageId, body) {
     )
     .get(messageId, role, username)
   if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'پیام پیدا نشد.' }
-  const text = String(body ?? '').trim()
-  if (!text) return { ok: false, status: 400, reason: 'invalid_payload', message: 'متن پاسخ الزامی است.' }
-  if (text.length > 2000) {
-    return { ok: false, status: 400, reason: 'invalid_payload', message: 'متن پاسخ بیش از حد طولانی است.' }
+  const bodyCheck = validateText(body, { label: 'متن پاسخ', max: 2000 })
+  if (!bodyCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: bodyCheck.message }
   }
+  const text = bodyCheck.value
   const user = findUser(username)
   db.prepare(
     'INSERT INTO message_replies (id, message_id, username, author_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?)',
@@ -511,16 +517,41 @@ export function replyToMessage(role, username, messageId, body) {
 
 // --- Teacher mutations ---
 
-export function saveAttendance({ className, date, students }) {
+export function saveAttendance({ className, date, students } = {}) {
+  if (!Array.isArray(students) || students.length > 500) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: 'لیست دانش‌آموزان نامعتبر است.' }
+  }
+  for (const student of students) {
+    if (
+      !student ||
+      typeof student !== 'object' ||
+      Array.isArray(student) ||
+      typeof student.id !== 'string' ||
+      !student.id ||
+      student.id.length > 100 ||
+      !ALLOWED_ATTENDANCE.has(student.status)
+    ) {
+      return { ok: false, status: 400, reason: 'invalid_payload', message: 'اطلاعات حضور و غیاب نامعتبر است.' }
+    }
+  }
+
+  const classCheck = validateText(className, { label: 'کلاس', max: 80, required: false })
+  if (!classCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: classCheck.message }
+  }
+  const dateCheck = validateText(date, { label: 'تاریخ', max: 20, required: false })
+  if (!dateCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: dateCheck.message }
+  }
+
   const update = db.prepare('UPDATE attendance SET status = ? WHERE id = ?')
   db.exec('BEGIN')
   try {
     for (const s of students) {
-      if (!s || !ALLOWED_ATTENDANCE.has(s.status)) continue
       update.run(s.status, s.id)
     }
-    if (typeof className === 'string' && className.trim()) setMeta('attendance.className', className.trim())
-    if (typeof date === 'string' && date.trim()) setMeta('attendance.date', date.trim())
+    if (classCheck.value) setMeta('attendance.className', classCheck.value)
+    if (dateCheck.value) setMeta('attendance.date', dateCheck.value)
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
@@ -541,19 +572,33 @@ export function updateGrade(id, { score, outOf }) {
   return { ok: true, item: mapTeacherGrade(updated) }
 }
 
-export function addGrade(user, { studentId, subject, assessment, date, score, outOf }) {
-  const student = studentId ? db.prepare('SELECT * FROM students WHERE id = ?').get(String(studentId)) : null
-  if (!student) return { ok: false, status: 404, reason: 'not_found', message: 'دانش‌آموز پیدا نشد.' }
-  const subjectText = String(subject || '').trim()
-  const assessmentText = String(assessment || '').trim()
-  if (!subjectText || !assessmentText) {
-    return { ok: false, status: 400, reason: 'invalid_payload', message: 'درس و عنوان ارزیابی الزامی است.' }
+export function addGrade(user, { studentId, subject, assessment, date, score, outOf } = {}) {
+  if (typeof studentId !== 'string' || !studentId || studentId.length > 100) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: 'دانش‌آموز نامعتبر است.' }
   }
+  const student = db.prepare('SELECT * FROM students WHERE id = ?').get(studentId)
+  if (!student) return { ok: false, status: 404, reason: 'not_found', message: 'دانش‌آموز پیدا نشد.' }
+
+  const subjectCheck = validateText(subject, { label: 'درس', max: 100 })
+  if (!subjectCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: subjectCheck.message }
+  }
+  const assessmentCheck = validateText(assessment, { label: 'عنوان ارزیابی', max: 100 })
+  if (!assessmentCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: assessmentCheck.message }
+  }
+  const dateCheck = validateText(date, { label: 'تاریخ', max: 20, required: false })
+  if (!dateCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: dateCheck.message }
+  }
+
+  const subjectText = subjectCheck.value
+  const assessmentText = assessmentCheck.value
   const validated = validateScoreInput(score, outOf)
   if (!validated.ok) {
     return { ok: false, status: 400, reason: 'invalid_payload', message: validated.message }
   }
-  const dateText = String(date || '').trim() || nowFaDate()
+  const dateText = dateCheck.value || nowFaDate()
 
   let username = student.username || ''
   if (username) {
@@ -596,15 +641,36 @@ export function addGrade(user, { studentId, subject, assessment, date, score, ou
   return { ok: true, item: mapTeacherGrade(row) }
 }
 
-export function addHomework(user, { title, className, due, subject, note }) {
+export function addHomework(user, { title, className, due, subject, note } = {}) {
+  const titleCheck = validateText(title, { label: 'عنوان تکلیف', max: 150 })
+  if (!titleCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: titleCheck.message }
+  }
+  const classCheck = validateText(className, { label: 'کلاس', max: 80 })
+  if (!classCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: classCheck.message }
+  }
+  const dueCheck = validateText(due, { label: 'موعد تحویل', max: 20 })
+  if (!dueCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: dueCheck.message }
+  }
+  const subjectCheck = validateText(subject, { label: 'درس', max: 60, required: false })
+  if (!subjectCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: subjectCheck.message }
+  }
+  const noteCheck = validateText(note, { label: 'توضیحات', max: 2000, required: false })
+  if (!noteCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: noteCheck.message }
+  }
+
   const now = new Date().toISOString()
   const item = {
     id: uid('th'),
-    title: String(title).trim(),
-    subject: String(subject || 'تکلیف').trim() || 'تکلیف',
-    className: String(className).trim(),
-    due: String(due).trim(),
-    note: String(note || '').trim(),
+    title: titleCheck.value,
+    subject: subjectCheck.value || 'تکلیف',
+    className: classCheck.value,
+    due: dueCheck.value,
+    note: noteCheck.value,
     teacherName: user.displayName || 'دبیر',
     createdBy: user.username,
     status: 'active',
@@ -658,11 +724,24 @@ export function updateHomeworkStatus(id, status) {
 
 // --- Admin mutations ---
 
-export function addStudent({ name, className, contact }) {
+export function addStudent({ name, className, contact } = {}) {
+  const nameCheck = validateText(name, { label: 'نام دانش‌آموز', min: 2, max: 80 })
+  if (!nameCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: nameCheck.message }
+  }
+  const classCheck = validateText(className, { label: 'کلاس', max: 80 })
+  if (!classCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: classCheck.message }
+  }
+  const contactCheck = validatePhone(contact, { label: 'شماره تماس' })
+  if (!contactCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: contactCheck.message }
+  }
+
   const id = uid('st')
-  const studentName = String(name).trim()
-  const studentClass = String(className).trim()
-  const studentContact = String(contact || '—').trim() || '—'
+  const studentName = nameCheck.value
+  const studentClass = classCheck.value
+  const studentContact = contactCheck.value || '—'
   db.prepare(`
     INSERT INTO students (id, name, class_name, average, status, contact, username)
     VALUES (?, ?, ?, '—', 'active', ?, '')
@@ -684,9 +763,34 @@ export function updateStudent(id, patch = {}) {
     status: row.status,
     contact: row.contact,
   }
-  for (const k of ['name', 'className', 'average', 'status', 'contact']) {
-    if (typeof patch[k] === 'string' && patch[k].trim()) next[k] = patch[k].trim()
+
+  if (patch.name !== undefined) {
+    const check = validateText(patch.name, { label: 'نام دانش‌آموز', min: 2, max: 80 })
+    if (!check.ok) return { ok: false, status: 400, reason: 'invalid_payload', message: check.message }
+    next.name = check.value
   }
+  if (patch.className !== undefined) {
+    const check = validateText(patch.className, { label: 'کلاس', max: 80 })
+    if (!check.ok) return { ok: false, status: 400, reason: 'invalid_payload', message: check.message }
+    next.className = check.value
+  }
+  if (patch.average !== undefined) {
+    const check = validateText(patch.average, { label: 'میانگین', max: 12, required: false })
+    if (!check.ok) return { ok: false, status: 400, reason: 'invalid_payload', message: check.message }
+    if (check.value) next.average = check.value
+  }
+  if (patch.status !== undefined) {
+    if (typeof patch.status !== 'string' || !STUDENT_STATUSES.has(patch.status)) {
+      return { ok: false, status: 400, reason: 'invalid_payload', message: 'وضعیت دانش‌آموز نامعتبر است.' }
+    }
+    next.status = patch.status
+  }
+  if (patch.contact !== undefined) {
+    const check = validatePhone(patch.contact, { label: 'شماره تماس' })
+    if (!check.ok) return { ok: false, status: 400, reason: 'invalid_payload', message: check.message }
+    next.contact = check.value || '—'
+  }
+
   db.prepare('UPDATE students SET name = ?, class_name = ?, average = ?, status = ?, contact = ? WHERE id = ?').run(
     next.name,
     next.className,
@@ -741,12 +845,25 @@ export function deleteStudent(id) {
   return { ok: true, id }
 }
 
-export function addClass({ name, grade, teacher }) {
+export function addClass({ name, grade, teacher } = {}) {
+  const nameCheck = validateText(name, { label: 'نام کلاس', max: 80 })
+  if (!nameCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: nameCheck.message }
+  }
+  const gradeCheck = validateText(grade, { label: 'پایه', max: 80, required: false })
+  if (!gradeCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: gradeCheck.message }
+  }
+  const teacherCheck = validateText(teacher, { label: 'معلم مسئول', max: 80, required: false })
+  if (!teacherCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: teacherCheck.message }
+  }
+
   const id = uid('cl')
   db.prepare(`
     INSERT INTO classes (id, name, grade, teacher, students, schedule, status)
     VALUES (?, ?, ?, ?, 0, '—', 'active')
-  `).run(id, String(name).trim(), String(grade || '—').trim(), String(teacher || '—').trim())
+  `).run(id, nameCheck.value, gradeCheck.value || '—', teacherCheck.value || '—')
   const row = db.prepare('SELECT * FROM classes WHERE id = ?').get(id)
   return { ok: true, item: mapClass(row) }
 }
@@ -762,10 +879,44 @@ export function updateClass(id, patch = {}) {
     schedule: row.schedule,
     status: row.status,
   }
-  for (const k of ['name', 'grade', 'teacher', 'schedule', 'status']) {
-    if (typeof patch[k] === 'string' && patch[k].trim()) next[k] = patch[k].trim()
+
+  if (patch.name !== undefined) {
+    const check = validateText(patch.name, { label: 'نام کلاس', max: 80 })
+    if (!check.ok) return { ok: false, status: 400, reason: 'invalid_payload', message: check.message }
+    next.name = check.value
   }
-  if (typeof patch.students === 'number') next.students = patch.students
+  if (patch.grade !== undefined) {
+    const check = validateText(patch.grade, { label: 'پایه', max: 80, required: false })
+    if (!check.ok) return { ok: false, status: 400, reason: 'invalid_payload', message: check.message }
+    if (check.value) next.grade = check.value
+  }
+  if (patch.teacher !== undefined) {
+    const check = validateText(patch.teacher, { label: 'معلم مسئول', max: 80, required: false })
+    if (!check.ok) return { ok: false, status: 400, reason: 'invalid_payload', message: check.message }
+    if (check.value) next.teacher = check.value
+  }
+  if (patch.schedule !== undefined) {
+    const check = validateText(patch.schedule, { label: 'برنامه کلاس', max: 200, required: false })
+    if (!check.ok) return { ok: false, status: 400, reason: 'invalid_payload', message: check.message }
+    if (check.value) next.schedule = check.value
+  }
+  if (patch.status !== undefined) {
+    const check = validateText(patch.status, { label: 'وضعیت کلاس', max: 30 })
+    if (!check.ok) return { ok: false, status: 400, reason: 'invalid_payload', message: check.message }
+    next.status = check.value
+  }
+  if (patch.students !== undefined) {
+    if (
+      typeof patch.students !== 'number' ||
+      !Number.isInteger(patch.students) ||
+      patch.students < 0 ||
+      patch.students > 10000
+    ) {
+      return { ok: false, status: 400, reason: 'invalid_payload', message: 'تعداد دانش‌آموزان نامعتبر است.' }
+    }
+    next.students = patch.students
+  }
+
   db.prepare('UPDATE classes SET name = ?, grade = ?, teacher = ?, students = ?, schedule = ?, status = ? WHERE id = ?').run(
     next.name,
     next.grade,
@@ -785,15 +936,31 @@ export function deleteClass(id) {
   return { ok: true, id }
 }
 
-export function addAnnouncement({ title, audience, body, status }) {
+export function addAnnouncement({ title, audience, body, status } = {}) {
+  const titleCheck = validateText(title, { label: 'عنوان اعلان', max: 150 })
+  if (!titleCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: titleCheck.message }
+  }
+  const audienceCheck = validateText(audience, { label: 'مخاطبان', max: 100, required: false })
+  if (!audienceCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: audienceCheck.message }
+  }
+  const bodyCheck = validateText(body, { label: 'متن اعلان', max: 5000, required: false })
+  if (!bodyCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: bodyCheck.message }
+  }
+  if (status !== undefined && status !== 'draft' && status !== 'sent') {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: 'وضعیت اعلان نامعتبر است.' }
+  }
+
   const id = uid('an')
   const item = {
     id,
-    title: String(title).trim(),
-    audience: String(audience || 'همه').trim(),
+    title: titleCheck.value,
+    audience: audienceCheck.value || 'همه',
     date: nowFaDate(),
     status: status === 'draft' ? 'draft' : 'sent',
-    body: String(body || '').trim(),
+    body: bodyCheck.value,
   }
   db.prepare(`
     INSERT INTO announcements (id, title, audience, date, status, body)
@@ -813,10 +980,34 @@ export function updateAnnouncement(id, patch = {}) {
   const row = db.prepare('SELECT * FROM announcements WHERE id = ?').get(id)
   if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'اعلان پیدا نشد.' }
   const next = { ...mapAnnouncement(row) }
-  for (const k of ['title', 'audience', 'body', 'status', 'date']) {
-    if (typeof patch[k] === 'string' && patch[k].trim()) next[k] = patch[k].trim()
+
+  if (patch.title !== undefined) {
+    const check = validateText(patch.title, { label: 'عنوان اعلان', max: 150 })
+    if (!check.ok) return { ok: false, status: 400, reason: 'invalid_payload', message: check.message }
+    next.title = check.value
   }
-  if (next.status !== 'draft' && next.status !== 'sent') next.status = row.status
+  if (patch.audience !== undefined) {
+    const check = validateText(patch.audience, { label: 'مخاطبان', max: 100, required: false })
+    if (!check.ok) return { ok: false, status: 400, reason: 'invalid_payload', message: check.message }
+    if (check.value) next.audience = check.value
+  }
+  if (patch.body !== undefined) {
+    const check = validateText(patch.body, { label: 'متن اعلان', max: 5000, required: false })
+    if (!check.ok) return { ok: false, status: 400, reason: 'invalid_payload', message: check.message }
+    next.body = check.value
+  }
+  if (patch.date !== undefined) {
+    const check = validateText(patch.date, { label: 'تاریخ', max: 20, required: false })
+    if (!check.ok) return { ok: false, status: 400, reason: 'invalid_payload', message: check.message }
+    if (check.value) next.date = check.value
+  }
+  if (patch.status !== undefined) {
+    if (patch.status !== 'draft' && patch.status !== 'sent') {
+      return { ok: false, status: 400, reason: 'invalid_payload', message: 'وضعیت اعلان نامعتبر است.' }
+    }
+    next.status = patch.status
+  }
+
   db.prepare('UPDATE announcements SET title = ?, audience = ?, body = ?, status = ?, date = ? WHERE id = ?').run(
     next.title,
     next.audience,

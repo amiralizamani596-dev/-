@@ -47,8 +47,21 @@ import {
   updateAnnouncement,
   deleteAnnouncement,
   refreshReport,
+  toFaDigits,
 } from './store.js'
 import { DB_FILE } from './db.js'
+import {
+  validateUsername,
+  validatePassword,
+  validateText,
+  validateBoolean,
+  isPlainObject,
+} from './validation.js'
+import {
+  checkLoginAllowed,
+  recordLoginFailure,
+  clearLoginFailures,
+} from './rateLimit.js'
 
 const app = express()
 const PORT = Number(process.env.PORT || 3001)
@@ -59,8 +72,16 @@ const ROLES = ['student', 'teacher', 'admin']
 
 app.disable('etag')
 app.disable('x-powered-by')
+// Behind a reverse proxy (nginx, etc.) set TRUST_PROXY=1 so req.ip is the real client IP.
+if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1)
 app.use(cors({ origin: true, credentials: true }))
-app.use(express.json())
+app.use(express.json({ limit: '100kb' }))
+app.use((req, res, next) => {
+  if (req.body !== undefined && !isPlainObject(req.body)) {
+    return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'ساختار درخواست نامعتبر است.' })
+  }
+  next()
+})
 app.use(cookieParser())
 app.use('/api', (_req, res, next) => {
   res.set('Cache-Control', 'no-store')
@@ -151,14 +172,35 @@ app.post('/api/auth/login', async (req, res) => {
     return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'نام کاربری یا رمز عبور نامعتبر است.' })
   }
 
-  const user = findUser(username)
+  const u = username.trim()
+  if (!u || u.length > 64 || !password || password.length > 256) {
+    return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'نام کاربری یا رمز عبور نامعتبر است.' })
+  }
+
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown'
+  const limit = checkLoginAllowed({ ip, username: u })
+  if (limit.limited) {
+    const minutes = Math.max(1, Math.ceil(limit.retryAfterSeconds / 60))
+    res.set('Retry-After', String(limit.retryAfterSeconds))
+    return res.status(429).json({
+      ok: false,
+      reason: 'too_many_attempts',
+      message: `تعداد تلاش‌های ناموفق ورود بیش از حد مجاز است. لطفاً ${toFaDigits(minutes)} دقیقه دیگر دوباره تلاش کنید.`,
+      retryAfter: limit.retryAfterSeconds,
+    })
+  }
+
+  const user = findUser(u)
   // Always run bcrypt.compare so a wrong username does not leak via timing.
   const passwordMatches = await verifyPassword(user, password)
   const ok = Boolean(user) && user.role === role && passwordMatches
 
   if (!ok) {
+    recordLoginFailure({ ip, username: u })
     return res.status(401).json({ ok: false, reason: 'invalid_credentials', message: 'نام کاربری یا رمز عبور نادرست است.' })
   }
+  clearLoginFailures({ ip, username: u })
+
   if (user.active === false) {
     return res.status(403).json({ ok: false, reason: 'account_disabled', message: 'حساب کاربری شما غیرفعال شده است. با مدیر مدرسه تماس بگیرید.' })
   }
@@ -187,23 +229,33 @@ app.post('/api/auth/register', async (req, res) => {
       message: 'ثبت‌نام عمومی فقط برای دانش‌آموزان فعال است؛ حساب دبیر و مدیر را مدیر مدرسه می‌سازد.',
     })
   }
-  if (typeof username !== 'string' || typeof password !== 'string') {
-    return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'نام کاربری یا رمز عبور نامعتبر است.' })
+
+  const usernameCheck = validateUsername(username)
+  if (!usernameCheck.ok) {
+    return res.status(400).json({ ok: false, reason: usernameCheck.reason, message: usernameCheck.message })
+  }
+  const u = usernameCheck.value
+
+  const passwordCheck = validatePassword(password, { username: u })
+  if (!passwordCheck.ok) {
+    return res.status(400).json({ ok: false, reason: passwordCheck.reason, message: passwordCheck.message })
   }
 
-  const u = username.trim()
-  if (u.length < 3) {
-    return res.status(400).json({ ok: false, reason: 'username_too_short', message: 'نام کاربری باید حداقل ۳ نویسه باشد.' })
-  }
-  if (password.length < 4) {
-    return res.status(400).json({ ok: false, reason: 'password_too_short', message: 'رمز عبور باید حداقل ۴ نویسه باشد.' })
+  const displayNameCheck = validateText(displayName, {
+    label: 'نام نمایشی',
+    min: 2,
+    max: 80,
+    required: false,
+  })
+  if (!displayNameCheck.ok) {
+    return res.status(400).json({ ok: false, reason: displayNameCheck.reason, message: displayNameCheck.message })
   }
 
   const result = await registerUser({
     username: u,
     password,
     role,
-    displayName: typeof displayName === 'string' ? displayName : '',
+    displayName: displayNameCheck.value,
   })
 
   if (!result.ok) {
@@ -282,7 +334,7 @@ app.patch('/api/portal/profile', (req, res) => {
     return res.status(result.reason === 'invalid_payload' ? 400 : 404).json({
       ok: false,
       reason: result.reason || 'invalid_payload',
-      message: result.reason === 'invalid_payload' ? 'اطلاعات پروفایل نامعتبر است.' : 'کاربر پیدا نشد.',
+      message: result.message || (result.reason === 'invalid_payload' ? 'اطلاعات پروفایل نامعتبر است.' : 'کاربر پیدا نشد.'),
     })
   }
   return res.json({ ok: true, profile: publicProfile(result.user) })
@@ -292,7 +344,13 @@ app.patch('/api/portal/settings', (req, res) => {
   const session = requireAuth(req, res)
   if (!session) return
   const result = updateSettings(session.username, req.body || {})
-  if (!result.ok) return res.status(404).json({ ok: false, reason: 'not_found', message: 'کاربر پیدا نشد.' })
+  if (!result.ok) {
+    return res.status(result.reason === 'not_found' ? 404 : 400).json({
+      ok: false,
+      reason: result.reason || 'invalid_payload',
+      message: result.message || 'درخواست نامعتبر است.',
+    })
+  }
   return res.json({ ok: true, settings: result.settings })
 })
 
@@ -320,9 +378,6 @@ app.put('/api/portal/teacher/attendance', (req, res) => {
   const session = requireRole(req, res, 'teacher')
   if (!session) return
   const { className, date, students } = req.body || {}
-  if (!Array.isArray(students)) {
-    return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'لیست دانش‌آموزان نامعتبر است.' })
-  }
   sendResult(res, saveAttendance({ className, date, students }))
 })
 
@@ -343,9 +398,6 @@ app.post('/api/portal/teacher/homework', (req, res) => {
   const session = requireRole(req, res, 'teacher')
   if (!session) return
   const { title, className, due, subject, note } = req.body || {}
-  if (!title || !className || !due) {
-    return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'عنوان، کلاس و موعد تحویل الزامی است.' })
-  }
   const user = findUser(session.username) || { username: session.username, displayName: session.displayName }
   sendResult(res, addHomework(user, { title, className, due, subject, note }), 201)
 })
@@ -379,7 +431,6 @@ app.post('/api/portal/admin/students', (req, res) => {
   const session = requireRole(req, res, 'admin')
   if (!session) return
   const { name, className, contact } = req.body || {}
-  if (!name || !className) return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'نام و کلاس الزامی است.' })
   sendResult(res, addStudent({ name, className, contact }), 201)
 })
 
@@ -399,7 +450,6 @@ app.post('/api/portal/admin/classes', (req, res) => {
   const session = requireRole(req, res, 'admin')
   if (!session) return
   const { name, grade, teacher } = req.body || {}
-  if (!name) return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'نام کلاس الزامی است.' })
   sendResult(res, addClass({ name, grade, teacher }), 201)
 })
 
@@ -419,7 +469,6 @@ app.post('/api/portal/admin/announcements', (req, res) => {
   const session = requireRole(req, res, 'admin')
   if (!session) return
   const { title, audience, body, status } = req.body || {}
-  if (!title) return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'عنوان اعلان الزامی است.' })
   sendResult(res, addAnnouncement({ title, audience, body, status }), 201)
 })
 
@@ -456,27 +505,43 @@ app.post('/api/portal/admin/users', async (req, res) => {
   if (!role || !ROLES.includes(role)) {
     return res.status(400).json({ ok: false, reason: 'invalid_role', message: 'نقش نامعتبر است.' })
   }
-  if (typeof username !== 'string' || typeof password !== 'string') {
-    return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'نام کاربری یا رمز عبور نامعتبر است.' })
+
+  const usernameCheck = validateUsername(username)
+  if (!usernameCheck.ok) {
+    return res.status(400).json({ ok: false, reason: usernameCheck.reason, message: usernameCheck.message })
+  }
+  const u = usernameCheck.value
+
+  const passwordCheck = validatePassword(password, { username: u })
+  if (!passwordCheck.ok) {
+    return res.status(400).json({ ok: false, reason: passwordCheck.reason, message: passwordCheck.message })
   }
 
-  const u = username.trim()
-  if (u.length < 3) {
-    return res.status(400).json({ ok: false, reason: 'username_too_short', message: 'نام کاربری باید حداقل ۳ نویسه باشد.' })
+  const displayNameCheck = validateText(displayName, {
+    label: 'نام نمایشی',
+    min: 2,
+    max: 80,
+    required: false,
+  })
+  if (!displayNameCheck.ok) {
+    return res.status(400).json({ ok: false, reason: displayNameCheck.reason, message: displayNameCheck.message })
   }
-  if (/\s/.test(u)) {
-    return res.status(400).json({ ok: false, reason: 'invalid_username', message: 'نام کاربری نباید فاصله داشته باشد.' })
-  }
-  if (password.length < 4) {
-    return res.status(400).json({ ok: false, reason: 'password_too_short', message: 'رمز عبور باید حداقل ۴ نویسه باشد.' })
+
+  const classNameCheck = validateText(className, {
+    label: 'کلاس',
+    max: 80,
+    required: false,
+  })
+  if (!classNameCheck.ok) {
+    return res.status(400).json({ ok: false, reason: classNameCheck.reason, message: classNameCheck.message })
   }
 
   const result = await createUser({
     username: u,
     password,
     role,
-    displayName: typeof displayName === 'string' ? displayName : '',
-    className: typeof className === 'string' ? className : '',
+    displayName: displayNameCheck.value,
+    className: classNameCheck.value,
   })
 
   if (!result.ok) {
@@ -496,13 +561,26 @@ app.patch('/api/portal/admin/users/:id', (req, res) => {
   const patch = {}
 
   if (req.body?.displayName !== undefined) {
-    if (typeof req.body.displayName !== 'string' || !req.body.displayName.trim()) {
-      return res.status(400).json({ ok: false, reason: 'invalid_payload', message: 'نام نمایشی الزامی است.' })
+    const displayNameCheck = validateText(req.body.displayName, {
+      label: 'نام نمایشی',
+      min: 2,
+      max: 80,
+    })
+    if (!displayNameCheck.ok) {
+      return res.status(400).json({ ok: false, reason: displayNameCheck.reason, message: displayNameCheck.message })
     }
-    patch.displayName = req.body.displayName.trim()
+    patch.displayName = displayNameCheck.value
   }
   if (req.body?.className !== undefined) {
-    patch.className = typeof req.body.className === 'string' ? req.body.className : ''
+    const classNameCheck = validateText(req.body.className, {
+      label: 'کلاس',
+      max: 80,
+      required: false,
+    })
+    if (!classNameCheck.ok) {
+      return res.status(400).json({ ok: false, reason: classNameCheck.reason, message: classNameCheck.message })
+    }
+    patch.className = classNameCheck.value
   }
   if (req.body?.role !== undefined) {
     if (!ROLES.includes(req.body.role)) {
@@ -511,7 +589,11 @@ app.patch('/api/portal/admin/users/:id', (req, res) => {
     patch.role = req.body.role
   }
   if (req.body?.active !== undefined) {
-    patch.active = Boolean(req.body.active)
+    const activeCheck = validateBoolean(req.body.active, { label: 'وضعیت فعال بودن' })
+    if (!activeCheck.ok) {
+      return res.status(400).json({ ok: false, reason: activeCheck.reason, message: activeCheck.message })
+    }
+    patch.active = activeCheck.value
   }
 
   const wasActiveAdmin = target.role === 'admin' && target.active !== false
@@ -545,8 +627,9 @@ app.post('/api/portal/admin/users/:id/password', async (req, res) => {
   if (!target) return res.status(404).json({ ok: false, reason: 'not_found', message: 'کاربر پیدا نشد.' })
 
   const { password } = req.body || {}
-  if (typeof password !== 'string' || password.length < 4) {
-    return res.status(400).json({ ok: false, reason: 'password_too_short', message: 'رمز عبور باید حداقل ۴ نویسه باشد.' })
+  const passwordCheck = validatePassword(password, { username: target.username })
+  if (!passwordCheck.ok) {
+    return res.status(400).json({ ok: false, reason: passwordCheck.reason, message: passwordCheck.message })
   }
 
   const result = await setUserPassword(target.id, password)
@@ -577,6 +660,19 @@ app.delete('/api/portal/admin/users/:id', (req, res) => {
 
 app.use((req, res) => {
   res.status(404).json({ ok: false, reason: 'not_found', path: req.path })
+})
+
+// Central JSON error handler (malformed JSON, oversized payload, unexpected errors).
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err)
+  if (err?.type === 'entity.parse.failed') {
+    return res.status(400).json({ ok: false, reason: 'invalid_json', message: 'ساختار JSON درخواست نامعتبر است.' })
+  }
+  if (err?.type === 'entity.too.large') {
+    return res.status(413).json({ ok: false, reason: 'payload_too_large', message: 'حجم درخواست بیش از حد مجاز است.' })
+  }
+  console.error('[server-error]', err)
+  return res.status(500).json({ ok: false, reason: 'internal_error', message: 'خطای داخلی سرور.' })
 })
 
 app.listen(PORT, () => {
