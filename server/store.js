@@ -2,6 +2,13 @@ import crypto from 'node:crypto'
 import { db, deliverAnnouncement, rolesForAudience, getMeta, setMeta, getWeeklySchedule } from './db.js'
 import { findUser, normalizeUsername, publicProfile } from './users.js'
 import { validateText, validatePhone } from './validation.js'
+import {
+  MAX_HOMEWORK_FILES,
+  MAX_HOMEWORK_FILE_SIZE,
+  detectAllowedMime,
+  saveHomeworkBuffer,
+  deleteStoredFile,
+} from './files.js'
 
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12 // 12 hours
 const ALLOWED_ATTENDANCE = new Set(['present', 'absent', 'late'])
@@ -129,7 +136,25 @@ export function cancelSessionsForUserChange(username, user) {
 
 // --- Shared read helpers ---
 
-function mapStudentHomework(row, submission) {
+function mapHomeworkFile(row) {
+  return {
+    id: row.id,
+    name: row.original_name,
+    mime: row.mime,
+    size: row.size,
+    uploadedAt: row.created_at,
+    url: `/api/portal/homework-files/${row.id}`,
+  }
+}
+
+function homeworkFilesFor(homeworkId, usernameKey) {
+  return db
+    .prepare('SELECT * FROM homework_files WHERE homework_id = ? AND username = ? ORDER BY created_at ASC, rowid ASC')
+    .all(homeworkId, usernameKey)
+    .map(mapHomeworkFile)
+}
+
+function mapStudentHomework(row, submission, usernameKey = '') {
   return {
     id: row.id,
     title: row.title,
@@ -138,6 +163,8 @@ function mapStudentHomework(row, submission) {
     status: submission?.status || 'pending',
     teacher: row.teacher_name || 'دبیر',
     note: submission?.note || row.note || '',
+    submissionNote: submission?.note || '',
+    attachments: homeworkFilesFor(row.id, usernameKey),
   }
 }
 
@@ -409,11 +436,14 @@ function computeAdminReports() {
 
 export function getStudentBootstrap(user) {
   const className = String(user.className || '').trim()
+  const usernameKey = user.usernameKey || normalizeUsername(user.username)
   const homeworkRows = className
     ? db.prepare('SELECT * FROM homework WHERE class_name = ? ORDER BY seq DESC').all(className)
     : db.prepare('SELECT * FROM homework ORDER BY seq DESC').all()
   const getSubmission = db.prepare('SELECT * FROM homework_submissions WHERE homework_id = ? AND username = ?')
-  const homework = homeworkRows.map((row) => mapStudentHomework(row, getSubmission.get(row.id, user.username)))
+  const homework = homeworkRows.map((row) =>
+    mapStudentHomework(row, getSubmission.get(row.id, usernameKey), usernameKey),
+  )
 
   return {
     profile: { ...publicProfile(user), className: className || '—' },
@@ -423,6 +453,7 @@ export function getStudentBootstrap(user) {
     grades: studentGradeRowsFor(user).map(mapStudentGrade),
     attendance: studentAttendanceFor(user),
     messages: getMessagesFor('student', user.username),
+    chat: getChatOverview(user),
   }
 }
 
@@ -436,6 +467,7 @@ export function getTeacherBootstrap(user) {
     grades: db.prepare('SELECT * FROM grades ORDER BY seq ASC').all().map(mapTeacherGrade),
     homework: db.prepare('SELECT * FROM homework ORDER BY seq DESC').all().map(mapTeacherHomework),
     messages: getMessagesFor('teacher', user.username),
+    chat: getChatOverview(user),
   }
 }
 
@@ -448,6 +480,7 @@ export function getAdminBootstrap(user) {
     classes: db.prepare('SELECT * FROM classes ORDER BY seq DESC').all().map(mapClass),
     announcements: db.prepare('SELECT * FROM announcements ORDER BY seq DESC').all().map(mapAnnouncement),
     reports: computeAdminReports(),
+    chat: getChatOverview(user),
   }
 }
 
@@ -457,8 +490,10 @@ function findHomework(id) {
   return db.prepare('SELECT * FROM homework WHERE id = ?').get(id)
 }
 
-export function submitHomework(username, homeworkId, { note } = {}) {
+export function submitHomework(username, homeworkId, { note, files = [] } = {}) {
   const user = findUser(username)
+  if (!user) return { ok: false, status: 404, reason: 'not_found', message: 'کاربر پیدا نشد.' }
+  const usernameKey = user.usernameKey || normalizeUsername(user.username)
   const hw = findHomework(homeworkId)
   if (!hw) return { ok: false, status: 404, reason: 'not_found', message: 'تکلیف پیدا نشد.' }
 
@@ -471,17 +506,149 @@ export function submitHomework(username, homeworkId, { note } = {}) {
   if (!noteCheck.ok) {
     return { ok: false, status: 400, reason: 'invalid_payload', message: noteCheck.message }
   }
+
+  if (!Array.isArray(files)) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: 'فایل‌های ارسالی نامعتبر است.' }
+  }
+  if (files.length > MAX_HOMEWORK_FILES) {
+    return {
+      ok: false,
+      status: 400,
+      reason: 'too_many_files',
+      message: `حداکثر ${toFaDigits(MAX_HOMEWORK_FILES)} فایل برای هر تکلیف مجاز است.`,
+    }
+  }
+  const validatedFiles = []
+  for (const file of files) {
+    const buffer = file?.buffer
+    if (!buffer || typeof buffer.length !== 'number' || buffer.length === 0) {
+      return { ok: false, status: 400, reason: 'invalid_file', message: 'یکی از فایل‌های انتخابی خالی یا نامعتبر است.' }
+    }
+    if (buffer.length > MAX_HOMEWORK_FILE_SIZE) {
+      return {
+        ok: false,
+        status: 413,
+        reason: 'file_too_large',
+        message: `حجم هر فایل نباید بیشتر از ${toFaDigits(Math.round(MAX_HOMEWORK_FILE_SIZE / (1024 * 1024)))} مگابایت باشد.`,
+      }
+    }
+    const mime = detectAllowedMime(buffer)
+    if (!mime) {
+      return {
+        ok: false,
+        status: 400,
+        reason: 'unsupported_file_type',
+        message: 'فقط فایل‌های PDF و تصویر (JPG، PNG، WebP) قابل بارگذاری هستند.',
+      }
+    }
+    validatedFiles.push({
+      originalName: file.originalName || 'file',
+      buffer,
+      mime,
+    })
+  }
+
   const visitNote = noteCheck.value
   const submittedAt = new Date().toISOString()
-  db.prepare(`
-    INSERT INTO homework_submissions (homework_id, username, status, note, submitted_at)
-    VALUES (?, ?, 'submitted', ?, ?)
-    ON CONFLICT(homework_id, username)
-    DO UPDATE SET status = 'submitted', note = excluded.note, submitted_at = excluded.submitted_at
-  `).run(hw.id, username, visitNote, submittedAt)
+  const savedFiles = []
+  try {
+    for (const file of validatedFiles) {
+      const saved = saveHomeworkBuffer(file.buffer, file.mime)
+      savedFiles.push({
+        id: uid('hwf'),
+        homeworkId: hw.id,
+        username: usernameKey,
+        originalName: file.originalName,
+        storedName: saved.storedName,
+        mime: file.mime,
+        size: saved.size,
+        createdAt: submittedAt,
+      })
+    }
 
-  const submission = db.prepare('SELECT * FROM homework_submissions WHERE homework_id = ? AND username = ?').get(hw.id, username)
-  return { ok: true, item: mapStudentHomework(hw, submission) }
+    db.exec('BEGIN')
+    try {
+      db.prepare(`
+        INSERT INTO homework_submissions (homework_id, username, status, note, submitted_at)
+        VALUES (?, ?, 'submitted', ?, ?)
+        ON CONFLICT(homework_id, username)
+        DO UPDATE SET status = 'submitted', note = excluded.note, submitted_at = excluded.submitted_at
+      `).run(hw.id, usernameKey, visitNote, submittedAt)
+      const insertFile = db.prepare(`
+        INSERT INTO homework_files (id, homework_id, username, original_name, stored_name, mime, size, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      for (const file of savedFiles) {
+        insertFile.run(
+          file.id,
+          file.homeworkId,
+          file.username,
+          file.originalName,
+          file.storedName,
+          file.mime,
+          file.size,
+          file.createdAt,
+        )
+      }
+      db.exec('COMMIT')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+  } catch (err) {
+    for (const file of savedFiles) deleteStoredFile(file.storedName)
+    throw err
+  }
+
+  const submission = db
+    .prepare('SELECT * FROM homework_submissions WHERE homework_id = ? AND username = ?')
+    .get(hw.id, usernameKey)
+  return { ok: true, item: mapStudentHomework(hw, submission, usernameKey) }
+}
+
+export function getHomeworkSubmissions(homeworkId) {
+  const hw = findHomework(homeworkId)
+  if (!hw) return { ok: false, status: 404, reason: 'not_found', message: 'تکلیف پیدا نشد.' }
+  const rows = db
+    .prepare('SELECT * FROM homework_submissions WHERE homework_id = ? ORDER BY submitted_at DESC, rowid DESC')
+    .all(homeworkId)
+  const items = rows.map((row) => {
+    const user = findUser(row.username)
+    const roster = db.prepare('SELECT name FROM students WHERE username = ?').get(row.username)
+    return {
+      username: row.username,
+      studentName: user?.displayName || roster?.name || row.username,
+      status: row.status,
+      note: row.note || '',
+      submittedAt: row.submitted_at || '',
+      files: homeworkFilesFor(homeworkId, row.username),
+    }
+  })
+  return { ok: true, items }
+}
+
+export function resolveHomeworkFile(user, role, fileId) {
+  const row = db.prepare('SELECT * FROM homework_files WHERE id = ?').get(fileId)
+  if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'فایل پیدا نشد.' }
+  if (role === 'student') {
+    const usernameKey = user?.usernameKey || normalizeUsername(user?.username)
+    if (row.username !== usernameKey) {
+      return { ok: false, status: 403, reason: 'forbidden', message: 'به این فایل دسترسی ندارید.' }
+    }
+  }
+  return { ok: true, file: row }
+}
+
+export function deleteHomeworkFile(user, role, fileId) {
+  const row = db.prepare('SELECT * FROM homework_files WHERE id = ?').get(fileId)
+  if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'فایل پیدا نشد.' }
+  const usernameKey = user?.usernameKey || normalizeUsername(user?.username)
+  if (row.username !== usernameKey && role !== 'admin') {
+    return { ok: false, status: 403, reason: 'forbidden', message: 'امکان حذف این فایل را ندارید.' }
+  }
+  db.prepare('DELETE FROM homework_files WHERE id = ?').run(row.id)
+  deleteStoredFile(row.stored_name)
+  return { ok: true, id: row.id }
 }
 
 export function markMessageRead(role, username, messageId) {
@@ -698,8 +865,13 @@ export function addHomework(user, { title, className, due, subject, note } = {})
 export function deleteHomework(id) {
   const row = findHomework(id)
   if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'تکلیف پیدا نشد.' }
+  const storedNames = db
+    .prepare('SELECT stored_name FROM homework_files WHERE homework_id = ?')
+    .all(id)
+    .map((file) => file.stored_name)
   db.exec('BEGIN')
   try {
+    db.prepare('DELETE FROM homework_files WHERE homework_id = ?').run(id)
     db.prepare('DELETE FROM homework_submissions WHERE homework_id = ?').run(id)
     db.prepare('DELETE FROM homework WHERE id = ?').run(id)
     db.exec('COMMIT')
@@ -707,6 +879,7 @@ export function deleteHomework(id) {
     db.exec('ROLLBACK')
     throw err
   }
+  for (const storedName of storedNames) deleteStoredFile(storedName)
   return { ok: true, id }
 }
 
@@ -1053,4 +1226,216 @@ export function refreshReport(id) {
   const item = computeAdminReports().find((report) => report.id === id)
   if (!item) return { ok: false, status: 404, reason: 'not_found', message: 'گزارش پیدا نشد.' }
   return { ok: true, item }
+}
+
+// --- Direct 1:1 chat ---
+
+function chatUserKey(user) {
+  return normalizeUsername(user?.usernameKey || user?.username)
+}
+
+function conversationIdFor(a, b) {
+  const [first, second] = [a, b].sort()
+  const digest = crypto.createHash('sha256').update(`${first}\u0000${second}`).digest('hex').slice(0, 24)
+  return `dm-${digest}`
+}
+
+// Students may chat with teachers/admins (not with other students);
+// teachers and admins can chat with any active user. Everyone must be active.
+export function canChatWith(me, other) {
+  if (!me || !other) return false
+  if (me.active === false || other.active === false) return false
+  const meKey = chatUserKey(me)
+  const otherKey = chatUserKey(other)
+  if (!meKey || !otherKey || meKey === otherKey) return false
+  if (me.role === 'student' && other.role === 'student') return false
+  return true
+}
+
+function loadChatTarget(me, targetUsername) {
+  const other = findUser(targetUsername)
+  if (!other || other.active === false) {
+    return { ok: false, status: 404, reason: 'not_found', message: 'کاربر پیدا نشد.' }
+  }
+  const meKey = chatUserKey(me)
+  const otherKey = chatUserKey(other)
+  if (meKey === otherKey) {
+    return { ok: false, status: 400, reason: 'invalid_target', message: 'نمی‌توانید با خودتان گفتگو کنید.' }
+  }
+  if (!canChatWith(me, other)) {
+    return { ok: false, status: 403, reason: 'forbidden', message: 'امکان گفتگو با این کاربر وجود ندارد.' }
+  }
+  return { ok: true, meKey, otherKey, other }
+}
+
+function readCursor(conversationId, username) {
+  const row = db
+    .prepare('SELECT last_read_seq FROM chat_reads WHERE conversation_id = ? AND username = ?')
+    .get(conversationId, username)
+  return Number(row?.last_read_seq || 0)
+}
+
+export function getChatOverview(user) {
+  const meKey = chatUserKey(user)
+  if (!meKey) return []
+  const contacts = db
+    .prepare('SELECT * FROM users WHERE active = 1 AND username_key != ?')
+    .all(meKey)
+    .map((row) => ({
+      username: row.username,
+      usernameKey: row.username_key,
+      displayName: row.display_name || row.username,
+      role: row.role,
+      className: row.class_name || '',
+      active: row.active !== 0,
+    }))
+    .filter((other) => canChatWith(user, other))
+
+  const getLast = db.prepare('SELECT * FROM chat_messages WHERE conversation_id = ? ORDER BY seq DESC LIMIT 1')
+  const getUnread = db.prepare(`
+    SELECT COUNT(*) AS count FROM chat_messages
+    WHERE conversation_id = ? AND sender != ?
+      AND seq > COALESCE((SELECT last_read_seq FROM chat_reads WHERE conversation_id = ? AND username = ?), 0)
+  `)
+
+  const items = contacts.map((other) => {
+    const conversationId = conversationIdFor(meKey, other.usernameKey)
+    const last = getLast.get(conversationId)
+    const unread = Number(getUnread.get(conversationId, meKey, conversationId, meKey)?.count || 0)
+    return {
+      username: other.username,
+      displayName: other.displayName,
+      role: other.role,
+      className: other.className,
+      unread,
+      lastMessage: last?.body || '',
+      lastAt: last?.created_at || '',
+      lastSender: last ? (last.sender === meKey ? 'me' : 'them') : '',
+      conversationId,
+    }
+  })
+
+  items.sort((a, b) => {
+    const aHas = a.lastAt ? 1 : 0
+    const bHas = b.lastAt ? 1 : 0
+    if (aHas !== bHas) return bHas - aHas
+    if (a.lastAt && b.lastAt && a.lastAt !== b.lastAt) return a.lastAt < b.lastAt ? 1 : -1
+    return String(a.displayName).localeCompare(String(b.displayName), 'fa')
+  })
+  return items
+}
+
+export function getChatMessages(user, targetUsername) {
+  const target = loadChatTarget(user, targetUsername)
+  if (!target.ok) return target
+  const { meKey, otherKey, other } = target
+  const conversationId = conversationIdFor(meKey, otherKey)
+  const rows = db
+    .prepare(`
+      SELECT * FROM (
+        SELECT * FROM chat_messages WHERE conversation_id = ? ORDER BY seq DESC LIMIT 300
+      ) ORDER BY seq ASC
+    `)
+    .all(conversationId)
+  const messages = rows.map((row) => ({
+    id: row.id,
+    seq: Number(row.seq),
+    sender: row.sender === meKey ? 'me' : 'them',
+    body: row.body,
+    createdAt: row.created_at,
+  }))
+  const lastSeq = messages.length ? messages[messages.length - 1].seq : 0
+  return {
+    ok: true,
+    contact: {
+      username: other.username,
+      displayName: other.displayName,
+      role: other.role,
+      className: other.className || '',
+    },
+    messages,
+    lastSeq,
+    myLastReadSeq: readCursor(conversationId, meKey),
+    otherLastReadSeq: readCursor(conversationId, otherKey),
+  }
+}
+
+export function sendChatMessage(user, targetUsername, body) {
+  const target = loadChatTarget(user, targetUsername)
+  if (!target.ok) return target
+  const bodyCheck = validateText(body, { label: 'متن پیام', min: 1, max: 2000 })
+  if (!bodyCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: bodyCheck.message }
+  }
+  const { meKey, otherKey } = target
+  const conversationId = conversationIdFor(meKey, otherKey)
+  const [userA, userB] = [meKey, otherKey].sort()
+  const now = new Date().toISOString()
+  const id = uid('cm')
+
+  db.exec('BEGIN')
+  let seq = 0
+  try {
+    db.prepare(`
+      INSERT INTO conversations (id, user_a, user_b, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET updated_at = excluded.updated_at
+    `).run(conversationId, userA, userB, now, now)
+    const info = db
+      .prepare('INSERT INTO chat_messages (id, conversation_id, sender, body, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(id, conversationId, meKey, bodyCheck.value, now)
+    seq = Number(info.lastInsertRowid || 0)
+    if (seq <= 0) {
+      const row = db.prepare('SELECT seq FROM chat_messages WHERE id = ?').get(id)
+      seq = Number(row?.seq || 0)
+    }
+    db.prepare(`
+      INSERT INTO chat_reads (conversation_id, username, last_read_seq)
+      VALUES (?, ?, ?)
+      ON CONFLICT(conversation_id, username)
+      DO UPDATE SET last_read_seq = CASE
+        WHEN excluded.last_read_seq > chat_reads.last_read_seq THEN excluded.last_read_seq
+        ELSE chat_reads.last_read_seq
+      END
+    `).run(conversationId, meKey, seq)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+
+  return {
+    ok: true,
+    item: {
+      id,
+      seq,
+      sender: 'me',
+      body: bodyCheck.value,
+      createdAt: now,
+    },
+  }
+}
+
+export function markChatRead(user, targetUsername, lastSeq) {
+  const target = loadChatTarget(user, targetUsername)
+  if (!target.ok) return target
+  const { meKey, otherKey } = target
+  const conversationId = conversationIdFor(meKey, otherKey)
+  const maxRow = db
+    .prepare('SELECT COALESCE(MAX(seq), 0) AS maxSeq FROM chat_messages WHERE conversation_id = ?')
+    .get(conversationId)
+  const maxSeq = Number(maxRow?.maxSeq || 0)
+  const requested = Number(lastSeq)
+  const nextSeq = Number.isFinite(requested) ? Math.min(Math.max(0, Math.floor(requested)), maxSeq) : maxSeq
+  if (nextSeq <= 0) return { ok: true, lastReadSeq: readCursor(conversationId, meKey) }
+  db.prepare(`
+    INSERT INTO chat_reads (conversation_id, username, last_read_seq)
+    VALUES (?, ?, ?)
+    ON CONFLICT(conversation_id, username)
+    DO UPDATE SET last_read_seq = CASE
+      WHEN excluded.last_read_seq > chat_reads.last_read_seq THEN excluded.last_read_seq
+      ELSE chat_reads.last_read_seq
+    END
+  `).run(conversationId, meKey, nextSeq)
+  return { ok: true, lastReadSeq: readCursor(conversationId, meKey) }
 }

@@ -36,7 +36,7 @@ const studentCards = [
   { title: 'کارنامه و نمرات', desc: 'دسترسی سریع به نمره‌های آزمون‌ها و روند پیشرفت درسی.', meta: 'میانگین: ۱۸.۴' },
   { title: 'حضور و غیاب', desc: 'بررسی وضعیت حضور، تأخیرها و گزارش‌های ماهانه.', meta: 'حضور: ۹۶٪' },
   { title: 'اعلان‌ها و پیام‌ها', desc: 'دریافت اطلاعیه‌های مدرسه و پیام‌های مرتبط با درس‌ها.', meta: '۲ پیام جدید' },
-  { title: 'تقویم آموزشی', desc: 'مشاهده رویدادها، امتحان‌ها و برنامه‌های مهم مدرسه.', meta: '۵ رویداد پیش رو' },
+  { title: 'گفتگوی مستقیم', desc: 'گفتگوی متنی مستقیم با دبیران و مدیر مدرسه.', meta: 'چت آنلاین' },
 ]
 
 const adminCards = [
@@ -44,7 +44,7 @@ const adminCards = [
   { title: 'مدیریت کلاس‌ها', desc: 'برنامه‌ریزی کلاس‌ها، درس‌ها و تخصیص معلمان.', meta: '۱۸ کلاس فعال' },
   { title: 'گزارش‌گیری عملکرد', desc: 'تهیه گزارش‌های تحصیلی، حضور و وضعیت کلی مدرسه.', meta: '۱۲ گزارش آماده' },
   { title: 'ارسال اعلان', desc: 'اطلاع‌رسانی سریع به دانش‌آموزان و گروه‌های مختلف.', meta: 'ارسال گروهی' },
-  { title: 'کنترل نمرات', desc: 'بازبینی و تأیید نمره‌های ثبت‌شده توسط معلمان.', meta: '۸ مورد در انتظار' },
+  { title: 'گفتگوی مستقیم', desc: 'گفتگوی متنی مستقیم با دبیران، دانش‌آموزان و مدیران.', meta: 'چت آنلاین' },
   { title: 'مدیریت کاربران', desc: 'ساخت حساب، تعیین نقش، بازنشانی رمز و کنترل وضعیت کاربران.', meta: '۳ نقش کاربری' },
 ]
 
@@ -53,7 +53,7 @@ const teacherCards = [
   { title: 'ثبت حضور و غیاب', desc: 'ثبت وضعیت حضور، غیبت و تأخیر دانش‌آموزان هر جلسه.', meta: 'کلاس هشتم پویش' },
   { title: 'ثبت نمرات', desc: 'ثبت نمره‌های مستمر، آزمون‌ها و ارزیابی‌های کلاسی.', meta: '۸ مورد در انتظار' },
   { title: 'تکالیف و محتوا', desc: 'ارسال تکلیف، فایل آموزشی و پیگیری وضعیت تحویل.', meta: '۳ تکلیف فعال' },
-  { title: 'ارتباط با اولیا و مدیر', desc: 'ارسال پیام و پیگیری موارد مهم آموزشی و انضباطی.', meta: '۲ پیام جدید' },
+  { title: 'گفتگوی مستقیم', desc: 'گفتگوی متنی با دانش‌آموزان، دبیران و مدیر مدرسه.', meta: 'چت آنلاین' },
   { title: 'گزارش عملکرد کلاس', desc: 'بررسی پیشرفت تحصیلی و وضعیت کلی کلاس‌ها.', meta: 'میانگین: ۱۷.۹' },
 ]
 
@@ -113,6 +113,32 @@ function getTodayFaDayName() {
   return names[new Date().getDay()] || 'شنبه'
 }
 
+const HOMEWORK_UPLOAD_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp']
+const HOMEWORK_MAX_FILES = 5
+const HOMEWORK_MAX_FILE_SIZE = 10 * 1024 * 1024
+
+function formatBytesFa(bytes) {
+  const n = Number(bytes) || 0
+  if (n >= 1024 * 1024) return `${toFaDigits((n / (1024 * 1024)).toFixed(1))} مگابایت`
+  if (n >= 1024) return `${toFaDigits(Math.round(n / 1024))} کیلوبایت`
+  return `${toFaDigits(n)} بایت`
+}
+
+function formatChatTime(iso) {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  try {
+    return new Intl.DateTimeFormat('fa-IR', { hour: '2-digit', minute: '2-digit' }).format(date)
+  } catch {
+    return ''
+  }
+}
+
+function fileIconName(mime) {
+  return String(mime || '').startsWith('image/') ? 'image' : 'fileText'
+}
+
 function normalizeGradeDigits(str) {
   return String(str ?? '')
     .replace(/[۰-۹]/g, (d) => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d))
@@ -140,6 +166,37 @@ const teacherMessagesSeed = [
   { id: 'tm-2', title: 'هماهنگی کلاس جبرانی', from: 'معاون آموزشی', date: '۱۴۰۵/۰۸/۲۹', body: 'کلاس جبرانی این هفته طبق برنامه جدید برگزار می‌شود. لطفاً حضور دانش‌آموزان را اطلاع‌رسانی کنید.', read: false },
   { id: 'tm-3', title: 'گزارش وضعیت کلاس', from: 'مدیر مدرسه', date: '۱۴۰۵/۰۸/۲۸', body: 'لطفاً گزارش کوتاه عملکرد کلاس هشتم پویش را تا پایان هفته ارسال کنید.', read: true },
 ]
+
+const chatRoleLabels = { student: 'دانش‌آموز', teacher: 'دبیر', admin: 'مدیر' }
+
+const chatContactsSeed = {
+  student: [
+    { username: 'teacher', displayName: 'دبیر نمونه', role: 'teacher', className: '', unread: 1, lastMessage: 'سلام، تکلیف فصل ۳ را زودتر بارگذاری کن.', lastAt: new Date(Date.now() - 1000 * 60 * 18).toISOString(), lastSender: 'them' },
+    { username: 'admin', displayName: 'مدیر مدرسه', role: 'admin', className: '', unread: 0, lastMessage: '', lastAt: '', lastSender: '' },
+  ],
+  teacher: [
+    { username: 'student', displayName: 'دانش‌آموز نمونه', role: 'student', className: 'هشتم پویش', unread: 1, lastMessage: 'سلام استاد، فایل تکلیف را بارگذاری کردم.', lastAt: new Date(Date.now() - 1000 * 60 * 12).toISOString(), lastSender: 'them' },
+    { username: 'admin', displayName: 'مدیر مدرسه', role: 'admin', className: '', unread: 0, lastMessage: '', lastAt: '', lastSender: '' },
+  ],
+  admin: [
+    { username: 'teacher', displayName: 'دبیر نمونه', role: 'teacher', className: '', unread: 0, lastMessage: '', lastAt: '', lastSender: '' },
+    { username: 'student', displayName: 'دانش‌آموز نمونه', role: 'student', className: 'هشتم پویش', unread: 0, lastMessage: '', lastAt: '', lastSender: '' },
+  ],
+}
+
+const chatSeedMessages = {
+  student: {
+    teacher: [
+      { id: 'cm-s1', seq: 1, sender: 'them', body: 'سلام، تکلیف فصل ۳ را زودتر بارگذاری کن.', createdAt: new Date(Date.now() - 1000 * 60 * 18).toISOString() },
+    ],
+  },
+  teacher: {
+    student: [
+      { id: 'cm-t1', seq: 1, sender: 'them', body: 'سلام استاد، فایل تکلیف را بارگذاری کردم.', createdAt: new Date(Date.now() - 1000 * 60 * 12).toISOString() },
+    ],
+  },
+  admin: {},
+}
 
 const adminStudentsSeed = [
   { id: 'st-1', name: 'علی رضایی', className: 'هشتم پویش', average: '۱۸.۹', status: 'active', contact: '۰۹۱۲۳۴۵۶۷۸۹' },
@@ -229,12 +286,14 @@ const quickActions = {
     { title: 'ارسال تکلیف', desc: 'مشاهده تکالیف و ثبت ارسال تکلیف.', targetSection: 'homework', done: 'بخش تکالیف باز شد.' },
     { title: 'مشاهده آخرین نمرات', desc: 'مشاهده نمرات و وضعیت تحصیلی.', targetSection: 'grades', done: 'بخش نمرات باز شد.' },
     { title: 'پیام‌ها و اعلان‌ها', desc: 'مشاهده پیام‌ها و اعلان‌های مدرسه.', targetSection: 'messages', done: 'بخش پیام‌ها باز شد.' },
+    { title: 'گفتگوی مستقیم', desc: 'گفتگوی متنی با دبیران و مدیر مدرسه.', targetSection: 'chat', done: 'بخش گفتگو باز شد.' },
   ],
   teacher: [
     { ...scheduleModal, title: 'مشاهده برنامه کلاسی', desc: 'برنامه کامل کلاس‌ها و زنگ‌های تدریس را مشاهده کنید.', action: 'بستن', done: 'برنامه کلاسی نمایش داده شد.' },
     { title: 'ثبت حضور و غیاب', desc: 'ثبت و بررسی حضور و غیاب دانش‌آموزان کلاس.', targetSection: 'attendance', done: 'بخش حضور و غیاب باز شد.' },
     { title: 'ثبت نمره', desc: 'ثبت و ویرایش نمرات با مقیاس ۵، ۱۰ یا ۲۰.', targetSection: 'grading', done: 'بخش ثبت نمره باز شد.' },
     { title: 'تکالیف و پیام‌ها', desc: 'مدیریت تکالیف، محتوا و ارتباطات آموزشی.', targetSection: 'teacher-homework', done: 'بخش تکالیف و محتوا باز شد.' },
+    { title: 'گفتگوی مستقیم', desc: 'گفتگوی متنی با دانش‌آموزان، دبیران و مدیر مدرسه.', targetSection: 'chat', done: 'بخش گفتگو باز شد.' },
   ],
   admin: [
     { title: 'مدیریت دانش‌آموزان', desc: 'مشاهده، ثبت و ویرایش اطلاعات دانش‌آموزان.', targetSection: 'admin-students', done: 'بخش دانش‌آموزان باز شد.' },
@@ -242,6 +301,7 @@ const quickActions = {
     { title: 'اعلان‌ها و اطلاع‌رسانی', desc: 'ایجاد و ارسال اعلان‌های مدرسه.', targetSection: 'admin-announcements', done: 'بخش اعلان‌ها باز شد.' },
     { title: 'گزارش‌های عملکرد', desc: 'مشاهده گزارش‌های مدیریتی و آموزشی.', targetSection: 'admin-reports', done: 'بخش گزارش‌ها باز شد.' },
     { title: 'مدیریت کاربران', desc: 'ساخت و مدیریت حساب‌های کاربران مدرسه.', targetSection: 'admin-users', done: 'بخش کاربران باز شد.' },
+    { title: 'گفتگوی مستقیم', desc: 'گفتگوی متنی با دانش‌آموزان، دبیران و مدیران.', targetSection: 'chat', done: 'بخش گفتگو باز شد.' },
   ],
 }
 
@@ -484,6 +544,17 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   const [portalApiError, setPortalApiError] = useState('')
   const [portalApiReason, setPortalApiReason] = useState('')
   const [portalReloadKey, setPortalReloadKey] = useState(0)
+  const [modalFiles, setModalFiles] = useState([])
+  const [chatContacts, setChatContacts] = useState(() => chatContactsSeed[role] || [])
+  const [mockChatMessages, setMockChatMessages] = useState(() => chatSeedMessages[role] || {})
+  const [chatActive, setChatActive] = useState('')
+  const [chatMessages, setChatMessages] = useState([])
+  const [chatOtherReadSeq, setChatOtherReadSeq] = useState(0)
+  const [chatQuery, setChatQuery] = useState('')
+  const [chatDraft, setChatDraft] = useState('')
+  const [chatLoading, setChatLoading] = useState(false)
+  const [chatSending, setChatSending] = useState(false)
+  const [chatError, setChatError] = useState('')
   const toastTimer = useRef(null)
   const modalRef = useRef(null)
   const modalSubmittingRef = useRef(false)
@@ -493,6 +564,10 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   const sectionNavRef = useRef(null)
   const activeLinkRef = useRef(null)
   const didMountSectionRef = useRef(false)
+  const chatThreadRef = useRef(null)
+  const chatMarkedSeqRef = useRef(0)
+
+  const chatUnreadCount = chatContacts.reduce((sum, contact) => sum + Number(contact.unread || 0), 0)
 
   const isAdmin = role === 'admin'
   const isTeacher = role === 'teacher'
@@ -522,6 +597,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     'حضور و غیاب': 'checkCircle',
     'اعلان‌ها و پیام‌ها': 'bell',
     'تقویم آموزشی': 'calendar',
+    'گفتگوی مستقیم': 'message',
     'مدیریت دانش‌آموزان': 'users',
     'مدیریت کلاس‌ها': 'layers',
     'گزارش‌گیری عملکرد': 'chart',
@@ -543,6 +619,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
         { id: 'grading', label: 'ثبت نمره' },
         { id: 'teacher-homework', label: 'تکالیف و محتوا' },
         { id: 'teacher-messages', label: 'پیام‌ها' },
+        { id: 'chat', label: 'گفتگو' },
         { id: 'profile', label: 'پروفایل و تنظیمات' },
       ]
     }
@@ -555,6 +632,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
         { id: 'admin-announcements', label: 'اعلان‌ها' },
         { id: 'admin-reports', label: 'گزارش‌ها' },
         { id: 'schedule', label: 'برنامه آموزشی' },
+        { id: 'chat', label: 'گفتگو' },
         { id: 'profile', label: 'پروفایل و تنظیمات' },
       ]
     }
@@ -565,6 +643,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
       { id: 'grades', label: 'نمرات' },
       { id: 'attendance', label: 'حضور و غیاب' },
       { id: 'messages', label: 'اعلان‌ها' },
+      { id: 'chat', label: 'گفتگو' },
       { id: 'profile', label: 'پروفایل و تنظیمات' },
     ]
   }, [role])
@@ -575,25 +654,72 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     late: 'گذشته از موعد',
   }
 
+  const removeStudentHomeworkFile = async (homeworkId, file) => {
+    if (isMockMode) {
+      setStudentHomework((items) =>
+        items.map((hw) =>
+          hw.id === homeworkId
+            ? { ...hw, attachments: (hw.attachments || []).filter((item) => item.id !== file.id) }
+            : hw,
+        ),
+      )
+      notify('فایل حذف شد.')
+      return
+    }
+    const res = await portalApi.deleteHomeworkFile(file.id)
+    if (!res.ok) {
+      notify(res.message || 'حذف فایل ناموفق بود.')
+      return
+    }
+    setStudentHomework((items) =>
+      items.map((hw) =>
+        hw.id === homeworkId
+          ? { ...hw, attachments: (hw.attachments || []).filter((item) => item.id !== file.id) }
+          : hw,
+      ),
+    )
+    notify('فایل حذف شد.')
+  }
+
   const submitHomework = (id) => {
     const target = studentHomework.find((hw) => hw.id === id)
     if (!target) return
-    if (target.status === 'submitted') return
     openModal({
-      title: 'ثبت ارسال تکلیف',
-      desc: `آیا از ثبت ارسال تکلیف «${target.title}» مطمئن هستید؟\nپس از ثبت، وضعیت آن به «ارسال شده» تغییر می‌کند.`,
-      action: 'تأیید و ارسال',
+      title: `ارسال تکلیف: ${target.title}`,
+      desc:
+        target.status === 'submitted'
+          ? 'می‌توانید فایل‌های جدید (PDF یا تصویر) به ارسال خود اضافه کنید.'
+          : 'فایل‌های PDF یا تصویر تکلیف را انتخاب کنید و ارسال را ثبت کنید.',
+      action: target.status === 'submitted' ? 'ثبت و افزودن فایل' : 'ثبت ارسال',
       cancelAction: 'انصراف',
       done: 'تکلیف با موفقیت ارسال شد.',
-      onConfirm: async () => {
+      files: true,
+      homeworkId: id,
+      onRemoveAttachment: (file) => removeStudentHomeworkFile(id, file),
+      onConfirm: async (_values, { files }) => {
         if (!isMockMode) {
-          const res = await portalApi.student.submitHomework(id, {})
+          const form = new FormData()
+          form.append('note', target.submissionNote || '')
+          for (const file of files) form.append('files', file, file.name)
+          const res = await portalApi.student.submitHomework(id, form)
           if (!res.ok) return { ok: false, message: res.message }
           setStudentHomework((items) => items.map((hw) => (hw.id === id ? { ...hw, ...res.item } : hw)))
           return
         }
+        const added = files.map((file, index) => ({
+          id: `local-${Date.now()}-${index}`,
+          name: file.name,
+          mime: file.type,
+          size: file.size,
+          uploadedAt: new Date().toISOString(),
+          url: typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(file) : '',
+        }))
         setStudentHomework((items) =>
-          items.map((hw) => (hw.id === id ? { ...hw, status: 'submitted' } : hw)),
+          items.map((hw) =>
+            hw.id === id
+              ? { ...hw, status: 'submitted', attachments: [...(hw.attachments || []), ...added] }
+              : hw,
+          ),
         )
       },
     })
@@ -887,6 +1013,63 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
         }
         setTeacherHomework((items) => items.filter((item) => item.id !== hw.id))
       },
+    })
+  }
+
+  const openTeacherHomeworkDetails = async (hw) => {
+    let submissions = []
+    if (!isMockMode) {
+      const res = await portalApi.teacher.homeworkSubmissions(hw.id)
+      if (!res.ok) {
+        notify(res.message || 'دریافت تحویل‌ها ناموفق بود.')
+        return
+      }
+      submissions = res.items || []
+    } else {
+      submissions = [
+        { username: 'student', studentName: 'دانش‌آموز نمونه', status: 'submitted', note: '', submittedAt: new Date().toISOString(), files: [] },
+      ]
+    }
+    const content = (
+      <div className="portal-submissions">
+        <h4>تحویل‌ها ({toFaDigits(submissions.length)})</h4>
+        {submissions.length ? (
+          submissions.map((sub) => (
+            <div key={sub.username} className="portal-submission-row">
+              <div className="portal-submission-head">
+                <strong>{sub.studentName}</strong>
+                <span className={`portal-status ${sub.status === 'submitted' ? 'submitted' : 'late'}`}>
+                  {sub.status === 'late' ? 'گذشته از موعد' : 'ارسال شده'}
+                </span>
+              </div>
+              {sub.note && <p className="portal-item-note">{sub.note}</p>}
+              {Array.isArray(sub.files) && sub.files.length ? (
+                <div className="portal-file-list">
+                  {sub.files.map((file) => (
+                    <a key={file.id} className="portal-file-chip" href={file.url} target="_blank" rel="noreferrer">
+                      <Icon name={fileIconName(file.mime)} size={16} />
+                      <span>{file.name}</span>
+                      <small>{formatBytesFa(file.size)}</small>
+                    </a>
+                  ))}
+                </div>
+              ) : (
+                <p className="portal-item-meta">فایلی بارگذاری نشده است.</p>
+              )}
+            </div>
+          ))
+        ) : (
+          <p className="portal-item-meta">هنوز دانش‌آموزی این تکلیف را تحویل نداده است.</p>
+        )}
+      </div>
+    )
+    openModal({
+      title: hw.title,
+      desc: `${hw.className} • موعد: ${hw.due} • تحویل‌ها: ${hw.submissions}\nوضعیت: ${teacherHomeworkStatusLabel[hw.status]}`,
+      content,
+      wide: true,
+      action: 'بستن',
+      done: 'جزئیات تحویل‌ها نمایش داده شد.',
     })
   }
 
@@ -1492,6 +1675,17 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
 
   const normalizeText = (v) => String(v ?? '').toLowerCase()
 
+  const filteredChatContacts = chatContacts.filter((contact) => {
+    const q = normalizeText(chatQuery)
+    return (
+      !q ||
+      normalizeText(
+        `${contact.displayName} ${contact.username} ${chatRoleLabels[contact.role] || ''} ${contact.lastMessage || ''}`,
+      ).includes(q)
+    )
+  })
+  const chatActiveContact = chatContacts.find((contact) => contact.username === chatActive) || null
+
   const filteredStudentHomework = studentHomework.filter((hw) => {
     const q = normalizeText(studentHomeworkQuery)
     const matchQ = !q || normalizeText(`${hw.title} ${hw.subject} ${hw.teacher}`).includes(q)
@@ -1603,7 +1797,15 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
         }
   const cards = (isAdmin ? adminCards : isTeacher ? teacherCards : studentCards)
     .filter((card) => isMockMode || !['تقویم آموزشی', 'کنترل نمرات', 'گزارش عملکرد کلاس'].includes(card.title))
-    .map((card) => ({ ...card, meta: cardMeta[card.title] || card.meta }))
+    .map((card) => ({
+      ...card,
+      meta:
+        card.title === 'گفتگوی مستقیم'
+          ? chatUnreadCount > 0
+            ? `${toFaDigits(chatUnreadCount)} پیام خوانده‌نشده`
+            : 'چت آنلاین'
+          : cardMeta[card.title] || card.meta,
+    }))
   const stats = isAdmin
     ? [
         ['دانش‌آموزان فعال', toFaDigits(adminActiveStudentsCount)],
@@ -1699,6 +1901,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     lastFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     modalSubmittingRef.current = false
     setModal(item)
+    setModalFiles([])
     setInputValue('')
     setFormValues(initial)
     setModalError('')
@@ -1713,6 +1916,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     if (modalSubmittingRef.current && !force) return
     modalSubmittingRef.current = false
     setModal(null)
+    setModalFiles([])
     setInputValue('')
     setFormValues({})
     setModalError('')
@@ -1789,6 +1993,39 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     setModalDraftRestored(false)
   }
 
+  const handleModalFilePick = (e) => {
+    const picked = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (!picked.length) return
+    const errors = []
+    const next = [...modalFiles]
+    for (const file of picked) {
+      if (next.length >= HOMEWORK_MAX_FILES) {
+        errors.push(`حداکثر ${toFaDigits(HOMEWORK_MAX_FILES)} فایل برای هر تکلیف مجاز است.`)
+        break
+      }
+      const mimeOk =
+        HOMEWORK_UPLOAD_TYPES.includes(file.type) || /\.(pdf|jpe?g|png|webp)$/i.test(file.name || '')
+      if (!mimeOk) {
+        errors.push(`فایل «${file.name}» مجاز نیست؛ فقط PDF، JPG، PNG و WebP.`)
+        continue
+      }
+      if (file.size > HOMEWORK_MAX_FILE_SIZE) {
+        errors.push(
+          `حجم فایل «${file.name}» بیشتر از ${toFaDigits(Math.round(HOMEWORK_MAX_FILE_SIZE / (1024 * 1024)))} مگابایت است.`,
+        )
+        continue
+      }
+      const duplicate = next.some(
+        (f) => f.name === file.name && f.size === file.size && f.lastModified === file.lastModified,
+      )
+      if (duplicate) continue
+      next.push(file)
+    }
+    setModalFiles(next)
+    setModalError(errors[0] || '')
+  }
+
   const confirmModal = async () => {
     if (!modal || modalSubmittingRef.current) return
     const fields = getModalFields(modal)
@@ -1829,7 +2066,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     setModalSubmitting(true)
     try {
       if (typeof modal.onConfirm === 'function') {
-        const result = await modal.onConfirm(valuesForConfirm)
+        const result = await modal.onConfirm(valuesForConfirm, { files: modalFiles })
         if (result?.ok === false) {
           setModalError(result.message || 'عملیات انجام نشد.')
           return
@@ -1917,6 +2154,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
           })
         }
         if (Array.isArray(d.schedule)) setPortalSchedule(d.schedule)
+        if (Array.isArray(d.chat)) setChatContacts(d.chat)
         if (res.role === 'student') {
           if (Array.isArray(d.homework)) setStudentHomework(d.homework)
           if (Array.isArray(d.grades)) setStudentGrades(d.grades)
@@ -2000,6 +2238,183 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [role])
 
+  useEffect(() => {
+    setChatContacts(chatContactsSeed[role] || [])
+    setMockChatMessages(chatSeedMessages[role] || {})
+    setChatActive('')
+    setChatMessages([])
+    setChatOtherReadSeq(0)
+    setChatQuery('')
+    setChatDraft('')
+    setChatError('')
+    setChatLoading(false)
+    setChatSending(false)
+  }, [role])
+
+  // Keep the unread badges/conversation previews fresh in API mode.
+  useEffect(() => {
+    if (isMockMode) return
+    let cancelled = false
+    const load = () => {
+      if (document.visibilityState === 'hidden') return
+      portalApi.chat
+        .overview()
+        .then((res) => {
+          if (cancelled || !res.ok || !Array.isArray(res.contacts)) return
+          setChatContacts(res.contacts)
+        })
+        .catch(() => {})
+    }
+    const timer = window.setInterval(load, 8000)
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') load()
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (isMockMode || activeSection !== 'chat' || !chatActive) return
+    let cancelled = false
+    chatMarkedSeqRef.current = 0
+    setChatLoading(true)
+    const load = async (initial) => {
+      if (!initial && document.visibilityState === 'hidden') return
+      const res = await portalApi.chat.messages(chatActive)
+      if (cancelled) return
+      if (!res.ok) {
+        if (initial) {
+          setChatError(res.message || 'بارگذاری گفتگو ناموفق بود.')
+          setChatLoading(false)
+        }
+        return
+      }
+      const nextMessages = Array.isArray(res.messages) ? res.messages : []
+      setChatMessages((prev) => {
+        const prevLast = prev.length ? prev[prev.length - 1].id : ''
+        const nextLast = nextMessages.length ? nextMessages[nextMessages.length - 1].id : ''
+        if (prev.length === nextMessages.length && prevLast === nextLast) return prev
+        return nextMessages
+      })
+      setChatOtherReadSeq(Number(res.otherLastReadSeq || 0))
+      setChatError('')
+      if (initial) setChatLoading(false)
+      const last = nextMessages.length ? nextMessages[nextMessages.length - 1] : null
+      if (last) {
+        setChatContacts((items) =>
+          items.map((contact) =>
+            contact.username === chatActive
+              ? {
+                  ...contact,
+                  unread: 0,
+                  lastMessage: last.body,
+                  lastAt: last.createdAt,
+                  lastSender: last.sender,
+                }
+              : contact,
+          ),
+        )
+        if (last.sender === 'them') {
+          const alreadyRead = Math.max(Number(res.myLastReadSeq || 0), chatMarkedSeqRef.current)
+          if (last.seq > alreadyRead) {
+            chatMarkedSeqRef.current = last.seq
+            const readRes = await portalApi.chat.markRead(chatActive, last.seq)
+            if (!cancelled && readRes.ok) {
+              setChatContacts((items) =>
+                items.map((contact) => (contact.username === chatActive ? { ...contact, unread: 0 } : contact)),
+              )
+            }
+          }
+        }
+      }
+    }
+    void load(true)
+    const timer = window.setInterval(() => {
+      void load(false)
+    }, 4000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [activeSection, chatActive])
+
+  useEffect(() => {
+    if (!isMockMode || activeSection !== 'chat' || !chatActive) return
+    setChatMessages(mockChatMessages[chatActive] || [])
+    setChatOtherReadSeq(0)
+    setChatLoading(false)
+    setChatContacts((items) =>
+      items.map((contact) => (contact.username === chatActive ? { ...contact, unread: 0 } : contact)),
+    )
+  }, [activeSection, chatActive, mockChatMessages])
+
+  useEffect(() => {
+    if (activeSection !== 'chat') return
+    const el = chatThreadRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [activeSection, chatActive, chatMessages])
+
+  const selectChatContact = (username) => {
+    setChatActive(username)
+    setChatMessages([])
+    setChatOtherReadSeq(0)
+    setChatError('')
+    setChatDraft('')
+    setChatLoading(!isMockMode)
+  }
+
+  const submitChatMessage = async (e) => {
+    if (e?.preventDefault) e.preventDefault()
+    const body = chatDraft.trim()
+    if (!body || !chatActive || chatSending) return
+    if (body.length > 2000) {
+      setChatError('متن پیام نباید بیشتر از ۲۰۰۰ نویسه باشد.')
+      return
+    }
+    if (isMockMode) {
+      const existing = mockChatMessages[chatActive] || []
+      const item = {
+        id: `cm-local-${Date.now()}`,
+        seq: (existing.length ? existing[existing.length - 1].seq : 0) + 1,
+        sender: 'me',
+        body,
+        createdAt: new Date().toISOString(),
+      }
+      setMockChatMessages((prev) => ({ ...prev, [chatActive]: [...(prev[chatActive] || []), item] }))
+      setChatDraft('')
+      setChatContacts((items) =>
+        items.map((contact) =>
+          contact.username === chatActive
+            ? { ...contact, lastMessage: body, lastAt: item.createdAt, lastSender: 'me', unread: 0 }
+            : contact,
+        ),
+      )
+      return
+    }
+    setChatSending(true)
+    setChatError('')
+    const res = await portalApi.chat.sendMessage(chatActive, body)
+    setChatSending(false)
+    if (!res.ok) {
+      setChatError(res.message || 'ارسال پیام ناموفق بود.')
+      return
+    }
+    const item = res.item
+    setChatMessages((prev) => [...prev, item])
+    setChatDraft('')
+    setChatContacts((items) =>
+      items.map((contact) =>
+        contact.username === chatActive
+          ? { ...contact, lastMessage: item.body, lastAt: item.createdAt, lastSender: 'me', unread: 0 }
+          : contact,
+      ),
+    )
+  }
+
   return (
     <div className="portal">
       <a href="#portal-main" className="skip-link">پرش به محتوای پنل</a>
@@ -2037,8 +2452,16 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                   className={`portal-section-link ${activeSection === s.id ? 'active' : ''}`}
                   onClick={() => setActiveSection(s.id)}
                   aria-current={activeSection === s.id ? 'page' : undefined}
+                  aria-label={
+                    s.id === 'chat' && chatUnreadCount > 0
+                      ? `${s.label} (${toFaDigits(chatUnreadCount)} پیام خوانده‌نشده)`
+                      : undefined
+                  }
                 >
                   {s.label}
+                  {s.id === 'chat' && chatUnreadCount > 0 && (
+                    <span className="portal-nav-badge" aria-hidden="true">{toFaDigits(chatUnreadCount)}</span>
+                  )}
                 </button>
               ))}
             </div>
@@ -2108,6 +2531,11 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                         onClick={() => {
                           if (card.title === 'برنامه هفتگی') {
                             openModal({ ...scheduleModal, schedule: portalSchedule })
+                            return
+                          }
+                          if (card.title === 'گفتگوی مستقیم') {
+                            setActiveSection('chat')
+                            notify('بخش گفتگو باز شد.')
                             return
                           }
                           if (role === 'student') {
@@ -2290,12 +2718,38 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                           </div>
                           <p className="portal-item-meta">{hw.subject} • استاد: {hw.teacher} • موعد: {hw.due}</p>
                           <p className="portal-item-note">{hw.note}</p>
+                          {Array.isArray(hw.attachments) && hw.attachments.length > 0 && (
+                            <div className="portal-file-list">
+                              {hw.attachments.map((file) => (
+                                <a
+                                  key={file.id}
+                                  className="portal-file-chip"
+                                  href={file.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  title={`مشاهده فایل ${file.name}`}
+                                >
+                                  <Icon name={fileIconName(file.mime)} size={16} />
+                                  <span>{file.name}</span>
+                                  <small>{formatBytesFa(file.size)}</small>
+                                </a>
+                              ))}
+                            </div>
+                          )}
                         </div>
                         <div className="portal-list-actions">
                           <button
                             type="button"
                             className="btn btn-secondary"
-                            onClick={() => openModal({ title: hw.title, desc: `${hw.subject} • استاد: ${hw.teacher}\nموعد تحویل: ${hw.due}\nوضعیت: ${homeworkStatusLabel[hw.status]}\n\n${hw.note}`, action: 'بستن', done: 'جزئیات تکلیف نمایش داده شد.' })}
+                            onClick={() =>
+                              openModal({
+                                title: hw.title,
+                                desc: `${hw.subject} • استاد: ${hw.teacher}\nموعد تحویل: ${hw.due}\nوضعیت: ${homeworkStatusLabel[hw.status]}\n\n${hw.note}`,
+                                homeworkId: hw.id,
+                                action: 'بستن',
+                                done: 'جزئیات تکلیف نمایش داده شد.',
+                              })
+                            }
                           >
                             جزئیات
                           </button>
@@ -2303,10 +2757,9 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                             type="button"
                             className="btn btn-primary"
                             onClick={() => submitHomework(hw.id)}
-                            disabled={hw.status === 'submitted'}
-                            title={hw.status === 'submitted' ? 'این تکلیف قبلاً ارسال شده است' : 'ثبت ارسال تکلیف'}
+                            title={hw.status === 'submitted' ? 'افزودن فایل یا ارسال مجدد تکلیف' : 'بارگذاری فایل و ثبت ارسال تکلیف'}
                           >
-                            {hw.status === 'submitted' ? 'ارسال شده' : 'ثبت ارسال'}
+                            {hw.status === 'submitted' ? 'افزودن فایل / ارسال مجدد' : 'ثبت ارسال'}
                           </button>
                         </div>
                       </article>
@@ -2681,9 +3134,9 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                           <button
                             type="button"
                             className="btn btn-secondary"
-                            onClick={() => openModal({ title: hw.title, desc: `${hw.className}\nموعد: ${hw.due}\nتحویل‌ها: ${hw.submissions}\nوضعیت: ${teacherHomeworkStatusLabel[hw.status]}`, action: 'بستن', done: 'جزئیات مورد نمایش داده شد.' })}
+                            onClick={() => { void openTeacherHomeworkDetails(hw) }}
                           >
-                            جزئیات
+                            جزئیات و فایل‌ها
                           </button>
                           <button type="button" className="btn btn-primary" onClick={() => toggleTeacherHomeworkStatus(hw.id)}>
                             تغییر وضعیت
@@ -3220,6 +3673,171 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
           </section>
         )}
 
+        {activeSection === 'chat' && (
+          <section className="section portal-section portal-chat-section">
+            <div className="container">
+              <div className="section-head">
+                <span className="eyebrow"><Icon name="message" size={15} />گفتگوی مستقیم</span>
+                <h2>گفتگوها</h2>
+                <p>
+                  {role === 'student'
+                    ? 'گفتگوی متنی مستقیم با دبیران و مدیر مدرسه.'
+                    : 'گفتگوی متنی مستقیم با کاربران مدرسه.'}
+                </p>
+              </div>
+              <div className={`portal-chat ${chatActive ? 'has-active' : ''}`}>
+                <aside className="card portal-chat-list" aria-label="لیست گفتگوها">
+                  <div className="portal-chat-list-head">
+                    <strong>گفتگوها</strong>
+                    {chatUnreadCount > 0 && (
+                      <span className="portal-nav-badge">{toFaDigits(chatUnreadCount)} پیام جدید</span>
+                    )}
+                  </div>
+                  <input
+                    className="portal-input"
+                    type="search"
+                    aria-label="جستجو در گفتگوها"
+                    placeholder="جستجوی نام کاربر..."
+                    value={chatQuery}
+                    onChange={(e) => setChatQuery(e.target.value)}
+                  />
+                  {filteredChatContacts.length ? (
+                    <ul className="portal-chat-contacts">
+                      {filteredChatContacts.map((contact) => (
+                        <li key={contact.username}>
+                          <button
+                            type="button"
+                            className={`portal-chat-contact ${chatActive === contact.username ? 'active' : ''}`}
+                            onClick={() => selectChatContact(contact.username)}
+                            aria-pressed={chatActive === contact.username}
+                          >
+                            <span className="portal-chat-avatar" aria-hidden="true">
+                              {(contact.displayName || contact.username || '?').trim().charAt(0)}
+                            </span>
+                            <span className="portal-chat-contact-body">
+                              <span className="portal-chat-contact-top">
+                                <strong>{contact.displayName}</strong>
+                                {contact.lastAt && <small>{formatChatTime(contact.lastAt)}</small>}
+                              </span>
+                              <span className="portal-chat-contact-bottom">
+                                <span className="portal-chat-role">{chatRoleLabels[contact.role] || contact.role}</span>
+                                <span className="portal-chat-preview">
+                                  {contact.lastMessage
+                                    ? `${contact.lastSender === 'me' ? 'شما: ' : ''}${contact.lastMessage}`
+                                    : 'شروع گفتگو'}
+                                </span>
+                                {Number(contact.unread) > 0 && (
+                                  <span className="portal-chat-unread">{toFaDigits(contact.unread)}</span>
+                                )}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="portal-chat-empty">مخاطبی برای گفتگو پیدا نشد.</p>
+                  )}
+                </aside>
+
+                <div className="card portal-chat-thread">
+                  {chatActiveContact ? (
+                    <>
+                      <header className="portal-chat-thread-head">
+                        <button
+                          type="button"
+                          className="portal-chat-back"
+                          onClick={() => setChatActive('')}
+                          aria-label="بازگشت به لیست گفتگوها"
+                          title="بازگشت به لیست گفتگوها"
+                        >
+                          <Icon name="arrowRight" size={18} />
+                        </button>
+                        <span className="portal-chat-avatar" aria-hidden="true">
+                          {(chatActiveContact.displayName || chatActiveContact.username || '?').trim().charAt(0)}
+                        </span>
+                        <div>
+                          <strong>{chatActiveContact.displayName}</strong>
+                          <small>
+                            {chatRoleLabels[chatActiveContact.role] || chatActiveContact.role}
+                            {chatActiveContact.className ? ` • ${chatActiveContact.className}` : ''}
+                          </small>
+                        </div>
+                      </header>
+                      <div
+                        className="portal-chat-messages"
+                        ref={chatThreadRef}
+                        role="log"
+                        aria-live="polite"
+                        aria-label={`پیام‌های گفتگو با ${chatActiveContact.displayName}`}
+                      >
+                        {chatLoading ? (
+                          <p className="portal-chat-empty">در حال بارگذاری پیام‌ها...</p>
+                        ) : chatMessages.length ? (
+                          chatMessages.map((message, index) => {
+                            const isLastMine = message.sender === 'me' && index === chatMessages.length - 1
+                            return (
+                              <div
+                                key={message.id}
+                                className={`portal-chat-msg ${message.sender === 'me' ? 'out' : 'in'}`}
+                              >
+                                <p>{message.body}</p>
+                                <small>
+                                  {formatChatTime(message.createdAt)}
+                                  {isLastMine && message.seq <= chatOtherReadSeq ? ' • خوانده شد' : ''}
+                                </small>
+                              </div>
+                            )
+                          })
+                        ) : (
+                          <p className="portal-chat-empty">هنوز پیامی رد و بدل نشده است. اولین پیام را بفرستید.</p>
+                        )}
+                      </div>
+                      {chatError && <p className="portal-chat-error" role="alert">{chatError}</p>}
+                      <form className="portal-chat-form" onSubmit={submitChatMessage}>
+                        <textarea
+                          value={chatDraft}
+                          onChange={(e) => {
+                            setChatDraft(e.target.value)
+                            if (chatError) setChatError('')
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault()
+                              void submitChatMessage()
+                            }
+                          }}
+                          rows={1}
+                          maxLength={2000}
+                          placeholder="پیام خود را بنویسید..."
+                          aria-label="متن پیام"
+                        />
+                        <button
+                          type="submit"
+                          className="btn btn-primary"
+                          disabled={chatSending || !chatDraft.trim()}
+                          aria-label="ارسال پیام"
+                          title="ارسال پیام"
+                        >
+                          {chatSending ? <span className="spinner" aria-hidden="true" /> : <Icon name="send" size={18} />}
+                        </button>
+                      </form>
+                    </>
+                  ) : (
+                    <div className="portal-chat-placeholder">
+                      <span className="portal-chat-placeholder-icon" aria-hidden="true">
+                        <Icon name="message" size={28} />
+                      </span>
+                      <strong>یک گفتگو را انتخاب کنید</strong>
+                      <p>برای شروع، از لیست کنار یکی از مخاطبان را انتخاب کنید.</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
         {activeSection === 'profile' && (
           <section className="section portal-section">
             <div className="container">
@@ -3308,7 +3926,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
         <div className="portal-modal-backdrop" onClick={() => closeModal()} role="presentation">
           <div
             ref={modalRef}
-            className={`portal-modal ${modal.schedule ? 'portal-modal-schedule' : ''}${modal.danger ? ' is-danger' : ''}`}
+            className={`portal-modal ${modal.schedule ? 'portal-modal-schedule' : ''}${modal.wide ? 'portal-modal-wide' : ''}${modal.danger ? ' is-danger' : ''}`}
             role="dialog"
             aria-modal="true"
             aria-labelledby="portal-modal-title"
@@ -3317,6 +3935,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
           >
             <h3 id="portal-modal-title">{modal.title}</h3>
             {modal.desc && <p className="portal-modal-desc">{modal.desc}</p>}
+            {modal.content}
             {modal.schedule && (
               <div className="portal-schedule-list" role="table" aria-label="برنامه هفتگی">
                 {modal.schedule.map((row) => (
@@ -3426,6 +4045,75 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                 />
               </label>
             ) : null}
+            {modal.homeworkId && (() => {
+              const hw = studentHomework.find((item) => item.id === modal.homeworkId)
+              const attachments = Array.isArray(hw?.attachments) ? hw.attachments : []
+              if (!attachments.length && !modal.files) return null
+              return (
+                <div className="portal-upload-box">
+                  {attachments.length > 0 && (
+                    <div className="portal-upload-existing">
+                      <span className="portal-upload-label">فایل‌های بارگذاری‌شده</span>
+                      <div className="portal-file-list">
+                        {attachments.map((file) => (
+                          <div key={file.id} className="portal-file-chip is-existing">
+                            <a href={file.url} target="_blank" rel="noreferrer" title={`مشاهده ${file.name}`}>
+                              <Icon name={fileIconName(file.mime)} size={16} />
+                              <span>{file.name}</span>
+                              <small>{formatBytesFa(file.size)}</small>
+                            </a>
+                            {modal.files && modal.onRemoveAttachment && (
+                              <button
+                                type="button"
+                                className="portal-file-remove"
+                                onClick={() => { void modal.onRemoveAttachment(file) }}
+                                aria-label={`حذف فایل ${file.name}`}
+                                title="حذف فایل"
+                              >
+                                <Icon name="trash" size={15} />
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {modal.files && (
+                    <div className="portal-upload-picker">
+                      <label htmlFor="portal-homework-files" className="portal-upload-label">افزودن فایل (PDF یا تصویر)</label>
+                      <input
+                        id="portal-homework-files"
+                        type="file"
+                        multiple
+                        accept=".pdf,application/pdf,image/jpeg,image/png,image/webp"
+                        onChange={handleModalFilePick}
+                      />
+                      <small className="portal-field-hint">حداکثر ۵ فایل؛ هر فایل تا ۱۰ مگابایت • فرمت‌های مجاز: PDF، JPG، PNG، WebP</small>
+                      {modalFiles.length > 0 && (
+                        <ul className="portal-upload-selected">
+                          {modalFiles.map((file, index) => (
+                            <li key={`${file.name}-${file.lastModified}-${index}`}>
+                              <Icon name={fileIconName(file.type)} size={16} />
+                              <span>{file.name}</span>
+                              <small>{formatBytesFa(file.size)}</small>
+                              <button
+                                type="button"
+                                className="portal-file-remove"
+                                onClick={() => setModalFiles((prev) => prev.filter((_, i) => i !== index))}
+                                aria-label={`حذف فایل ${file.name} از انتخاب`}
+                                title="حذف از انتخاب"
+                              >
+                                <Icon name="close" size={14} />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
             {modalError && <p id="portal-modal-error" className="portal-modal-error" role="alert">{modalError}</p>}
             <div className="portal-modal-actions">
               <button

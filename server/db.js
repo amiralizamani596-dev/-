@@ -89,6 +89,48 @@ db.exec(`
     PRIMARY KEY (homework_id, username)
   );
 
+  CREATE TABLE IF NOT EXISTS homework_files (
+    id TEXT PRIMARY KEY,
+    homework_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    original_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_homework_files_hw_user
+    ON homework_files(homework_id, username);
+
+  CREATE TABLE IF NOT EXISTS conversations (
+    id TEXT PRIMARY KEY,
+    user_a TEXT NOT NULL,
+    user_b TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(user_a, user_b)
+  );
+
+  CREATE TABLE IF NOT EXISTS chat_messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    conversation_id TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    body TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_chat_messages_conv
+    ON chat_messages(conversation_id, seq);
+
+  CREATE TABLE IF NOT EXISTS chat_reads (
+    conversation_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    last_read_seq INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (conversation_id, username)
+  );
+
   CREATE TABLE IF NOT EXISTS grades (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     id TEXT NOT NULL UNIQUE,

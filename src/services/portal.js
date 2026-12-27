@@ -19,12 +19,13 @@ async function request(path, { method = 'GET', body } = {}) {
   const url = method === 'GET'
     ? `${apiUrl(path)}${path.includes('?') ? '&' : '?'}_t=${Date.now()}`
     : apiUrl(path)
+  const isFormData = typeof FormData !== 'undefined' && body instanceof FormData
   const res = await fetch(url, {
     method,
     credentials: 'include',
     cache: 'no-store',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
+    headers: body && !isFormData ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? (isFormData ? body : JSON.stringify(body)) : undefined,
   })
   const data = await readJson(res)
   if (res.ok && data?.ok) return data
@@ -57,6 +58,13 @@ async function mutation(path, method, body) {
 export const portalApi = {
   updateProfile: (body) => mutation('/api/portal/profile', 'PATCH', body),
   updateSettings: (body) => mutation('/api/portal/settings', 'PATCH', body),
+  deleteHomeworkFile: (id) => mutation(`/api/portal/homework-files/${encodeURIComponent(id)}`, 'DELETE'),
+  chat: {
+    overview: () => mutation('/api/portal/chat', 'GET'),
+    messages: (username) => mutation(`/api/portal/chat/${encodeURIComponent(username)}/messages`, 'GET'),
+    sendMessage: (username, body) => mutation(`/api/portal/chat/${encodeURIComponent(username)}/messages`, 'POST', { body }),
+    markRead: (username, lastSeq) => mutation(`/api/portal/chat/${encodeURIComponent(username)}/read`, 'POST', { lastSeq }),
+  },
   student: {
     submitHomework: (id, body) => mutation(`/api/portal/student/homework/${encodeURIComponent(id)}/submit`, 'POST', body),
     markMessageRead: (id) => mutation(`/api/portal/student/messages/${encodeURIComponent(id)}/read`, 'PATCH'),
@@ -69,6 +77,7 @@ export const portalApi = {
     addHomework: (body) => mutation('/api/portal/teacher/homework', 'POST', body),
     updateHomeworkStatus: (id, body) => mutation(`/api/portal/teacher/homework/${encodeURIComponent(id)}`, 'PATCH', body),
     deleteHomework: (id) => mutation(`/api/portal/teacher/homework/${encodeURIComponent(id)}`, 'DELETE'),
+    homeworkSubmissions: (id) => mutation(`/api/portal/teacher/homework/${encodeURIComponent(id)}/submissions`, 'GET'),
     markMessageRead: (id) => mutation(`/api/portal/teacher/messages/${encodeURIComponent(id)}/read`, 'PATCH'),
     replyMessage: (id, body) => mutation(`/api/portal/teacher/messages/${encodeURIComponent(id)}/reply`, 'POST', body),
   },

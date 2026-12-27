@@ -33,6 +33,13 @@ import {
   getTeacherBootstrap,
   getAdminBootstrap,
   submitHomework,
+  getHomeworkSubmissions,
+  resolveHomeworkFile,
+  deleteHomeworkFile,
+  getChatOverview,
+  getChatMessages,
+  sendChatMessage,
+  markChatRead,
   markMessageRead,
   replyToMessage,
   saveAttendance,
@@ -54,6 +61,13 @@ import {
   toFaDigits,
 } from './store.js'
 import { DB_FILE } from './db.js'
+import {
+  homeworkUpload,
+  decodeOriginalName,
+  isUploadError,
+  uploadErrorMessage,
+  UPLOAD_DIR,
+} from './files.js'
 import {
   validateUsername,
   validatePassword,
@@ -463,10 +477,64 @@ app.patch('/api/portal/settings', (req, res) => {
 })
 
 // --- Student mutations ---
-app.post('/api/portal/student/homework/:id/submit', (req, res) => {
+app.post('/api/portal/student/homework/:id/submit', homeworkUpload, (req, res) => {
   const session = requireRole(req, res, 'student')
   if (!session) return
-  sendResult(res, submitHomework(session.username, req.params.id, req.body || {}))
+  const files = Array.isArray(req.files)
+    ? req.files.map((file) => ({
+        originalName: decodeOriginalName(file.originalname),
+        buffer: file.buffer,
+      }))
+    : []
+  sendResult(res, submitHomework(session.username, req.params.id, { note: req.body?.note, files }))
+})
+
+// Authenticated download/view endpoint for homework attachments (PDF/images).
+app.get('/api/portal/homework-files/:id', (req, res) => {
+  const session = requireAuth(req, res)
+  if (!session) return
+  const user = findUser(session.username)
+  if (!user || user.active === false) {
+    return res.status(401).json({ ok: false, reason: 'unauthorized', message: 'نشست فعال پیدا نشد.' })
+  }
+  const result = resolveHomeworkFile(user, session.role, req.params.id)
+  if (!result.ok) {
+    return res.status(result.status || 404).json({
+      ok: false,
+      reason: result.reason || 'not_found',
+      message: result.message || 'فایل پیدا نشد.',
+    })
+  }
+  const file = result.file
+  const filePath = path.join(UPLOAD_DIR, path.basename(String(file.stored_name || '')))
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ ok: false, reason: 'not_found', message: 'فایل روی سرور پیدا نشد.' })
+  }
+  const download = req.query.download === '1'
+  const asciiFallback = String(file.original_name || 'file')
+    .replace(/[^\x20-\x7e]/g, '_')
+    .replace(/["\\]/g, '_')
+  const encoded = encodeURIComponent(String(file.original_name || 'file'))
+  res.setHeader('Content-Type', file.mime)
+  res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`)
+  return res.sendFile(filePath)
+})
+
+app.delete('/api/portal/homework-files/:id', (req, res) => {
+  const session = requireAuth(req, res)
+  if (!session) return
+  const user = findUser(session.username)
+  if (!user || user.active === false) {
+    return res.status(401).json({ ok: false, reason: 'unauthorized', message: 'نشست فعال پیدا نشد.' })
+  }
+  sendResult(res, deleteHomeworkFile(user, session.role, req.params.id))
+})
+
+// Teacher view of who submitted a homework and their uploaded files.
+app.get('/api/portal/teacher/homework/:id/submissions', (req, res) => {
+  const session = requireRole(req, res, 'teacher')
+  if (!session) return
+  sendResult(res, getHomeworkSubmissions(req.params.id))
 })
 
 app.patch('/api/portal/student/messages/:id/read', (req, res) => {
@@ -532,6 +600,42 @@ app.post('/api/portal/teacher/messages/:id/reply', (req, res) => {
   const session = requireRole(req, res, 'teacher')
   if (!session) return
   sendResult(res, replyToMessage('teacher', session.username, req.params.id, req.body?.body))
+})
+
+// --- Direct 1:1 chat (all active roles) ---
+function currentChatUser(req, res) {
+  const session = requireAuth(req, res)
+  if (!session) return null
+  const user = findUser(session.username)
+  if (!user || user.active === false) {
+    res.status(401).json({ ok: false, reason: 'unauthorized', message: 'نشست فعال پیدا نشد.' })
+    return null
+  }
+  return user
+}
+
+app.get('/api/portal/chat', (req, res) => {
+  const user = currentChatUser(req, res)
+  if (!user) return
+  return res.json({ ok: true, contacts: getChatOverview(user) })
+})
+
+app.get('/api/portal/chat/:username/messages', (req, res) => {
+  const user = currentChatUser(req, res)
+  if (!user) return
+  sendResult(res, getChatMessages(user, req.params.username))
+})
+
+app.post('/api/portal/chat/:username/messages', (req, res) => {
+  const user = currentChatUser(req, res)
+  if (!user) return
+  sendResult(res, sendChatMessage(user, req.params.username, req.body?.body), 201)
+})
+
+app.post('/api/portal/chat/:username/read', (req, res) => {
+  const user = currentChatUser(req, res)
+  if (!user) return
+  sendResult(res, markChatRead(user, req.params.username, req.body?.lastSeq))
 })
 
 // --- Admin mutations ---
@@ -809,6 +913,13 @@ app.use((err, _req, res, next) => {
   }
   if (err?.type === 'entity.too.large') {
     return res.status(413).json({ ok: false, reason: 'payload_too_large', message: 'حجم درخواست بیش از حد مجاز است.' })
+  }
+  if (isUploadError(err)) {
+    return res.status(err.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({
+      ok: false,
+      reason: err.code === 'LIMIT_FILE_SIZE' ? 'file_too_large' : 'invalid_upload',
+      message: uploadErrorMessage(err),
+    })
   }
   console.error('[server-error]', err)
   return res.status(500).json({ ok: false, reason: 'internal_error', message: 'خطای داخلی سرور.' })
