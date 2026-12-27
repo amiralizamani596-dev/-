@@ -5,8 +5,12 @@ import { validateText, validatePhone } from './validation.js'
 import {
   MAX_HOMEWORK_FILES,
   MAX_HOMEWORK_FILE_SIZE,
+  MAX_CHAT_IMAGE_SIZE,
+  MAX_CHAT_MEDIA_SIZE,
   detectAllowedMime,
+  detectChatMediaMime,
   saveHomeworkBuffer,
+  saveChatBuffer,
   deleteStoredFile,
 } from './files.js'
 
@@ -1240,15 +1244,14 @@ function conversationIdFor(a, b) {
   return `dm-${digest}`
 }
 
-// Students may chat with teachers/admins (not with other students);
-// teachers and admins can chat with any active user. Everyone must be active.
+// Every active user can chat 1:1 with any other active user, including
+// student-to-student conversations. Inactive accounts and self-chat are blocked.
 export function canChatWith(me, other) {
   if (!me || !other) return false
   if (me.active === false || other.active === false) return false
   const meKey = chatUserKey(me)
   const otherKey = chatUserKey(other)
   if (!meKey || !otherKey || meKey === otherKey) return false
-  if (me.role === 'student' && other.role === 'student') return false
   return true
 }
 
@@ -1275,6 +1278,24 @@ function readCursor(conversationId, username) {
   return Number(row?.last_read_seq || 0)
 }
 
+function mapChatAttachment(row) {
+  if (!row) return null
+  return {
+    id: row.id,
+    name: row.original_name,
+    mime: row.mime,
+    kind: row.kind === 'video' ? 'video' : 'image',
+    size: row.size,
+    url: `/api/portal/chat-files/${row.id}`,
+  }
+}
+
+function chatPreview(last, kind) {
+  if (!last) return ''
+  if (last.body) return last.body
+  return kind === 'video' ? 'فیلم' : kind === 'image' ? 'عکس' : ''
+}
+
 export function getChatOverview(user) {
   const meKey = chatUserKey(user)
   if (!meKey) return []
@@ -1292,6 +1313,7 @@ export function getChatOverview(user) {
     .filter((other) => canChatWith(user, other))
 
   const getLast = db.prepare('SELECT * FROM chat_messages WHERE conversation_id = ? ORDER BY seq DESC LIMIT 1')
+  const getAttachmentKind = db.prepare('SELECT kind FROM chat_attachments WHERE message_id = ?')
   const getUnread = db.prepare(`
     SELECT COUNT(*) AS count FROM chat_messages
     WHERE conversation_id = ? AND sender != ?
@@ -1301,6 +1323,7 @@ export function getChatOverview(user) {
   const items = contacts.map((other) => {
     const conversationId = conversationIdFor(meKey, other.usernameKey)
     const last = getLast.get(conversationId)
+    const lastKind = last ? String(getAttachmentKind.get(last.id)?.kind || '') : ''
     const unread = Number(getUnread.get(conversationId, meKey, conversationId, meKey)?.count || 0)
     return {
       username: other.username,
@@ -1308,7 +1331,8 @@ export function getChatOverview(user) {
       role: other.role,
       className: other.className,
       unread,
-      lastMessage: last?.body || '',
+      lastMessage: chatPreview(last, lastKind),
+      lastKind,
       lastAt: last?.created_at || '',
       lastSender: last ? (last.sender === meKey ? 'me' : 'them') : '',
       conversationId,
@@ -1337,11 +1361,20 @@ export function getChatMessages(user, targetUsername) {
       ) ORDER BY seq ASC
     `)
     .all(conversationId)
+  const attachmentsByMessage = new Map()
+  if (rows.length) {
+    const placeholders = rows.map(() => '?').join(',')
+    const attRows = db
+      .prepare(`SELECT * FROM chat_attachments WHERE message_id IN (${placeholders})`)
+      .all(...rows.map((row) => row.id))
+    for (const att of attRows) attachmentsByMessage.set(att.message_id, mapChatAttachment(att))
+  }
   const messages = rows.map((row) => ({
     id: row.id,
     seq: Number(row.seq),
     sender: row.sender === meKey ? 'me' : 'them',
     body: row.body,
+    attachment: attachmentsByMessage.get(row.id) || null,
     createdAt: row.created_at,
   }))
   const lastSeq = messages.length ? messages[messages.length - 1].seq : 0
@@ -1360,18 +1393,71 @@ export function getChatMessages(user, targetUsername) {
   }
 }
 
-export function sendChatMessage(user, targetUsername, body) {
+export function sendChatMessage(user, targetUsername, payload = {}) {
   const target = loadChatTarget(user, targetUsername)
   if (!target.ok) return target
-  const bodyCheck = validateText(body, { label: 'متن پیام', min: 1, max: 2000 })
+
+  const isObjectPayload = payload !== null && typeof payload === 'object'
+  const rawBody = isObjectPayload ? payload.body : payload
+  const rawFile = isObjectPayload && payload.file && typeof payload.file === 'object' ? payload.file : null
+
+  const bodyCheck = validateText(rawBody, { label: 'متن پیام', max: 2000, required: false })
   if (!bodyCheck.ok) {
     return { ok: false, status: 400, reason: 'invalid_payload', message: bodyCheck.message }
   }
+  const caption = bodyCheck.value || ''
+
+  if (!rawFile && !caption) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: 'متن پیام یا عکس/فیلم را وارد کنید.' }
+  }
+
+  let validatedFile = null
+  if (rawFile) {
+    const buffer = rawFile.buffer
+    if (!buffer || typeof buffer.length !== 'number' || buffer.length === 0) {
+      return { ok: false, status: 400, reason: 'invalid_file', message: 'فایل انتخاب‌شده خالی یا نامعتبر است.' }
+    }
+    if (buffer.length > MAX_CHAT_MEDIA_SIZE) {
+      return {
+        ok: false,
+        status: 413,
+        reason: 'file_too_large',
+        message: `حجم فایل نباید بیشتر از ${toFaDigits(Math.round(MAX_CHAT_MEDIA_SIZE / (1024 * 1024)))} مگابایت باشد.`,
+      }
+    }
+    const mime = detectChatMediaMime(buffer)
+    if (!mime) {
+      return {
+        ok: false,
+        status: 400,
+        reason: 'unsupported_file_type',
+        message: 'فقط عکس (JPG، PNG، WebP، GIF) یا فیلم (MP4، WebM، MOV) قابل ارسال است.',
+      }
+    }
+    const kind = mime.startsWith('video/') ? 'video' : 'image'
+    if (kind === 'image' && buffer.length > MAX_CHAT_IMAGE_SIZE) {
+      return {
+        ok: false,
+        status: 413,
+        reason: 'file_too_large',
+        message: `حجم عکس نباید بیشتر از ${toFaDigits(Math.round(MAX_CHAT_IMAGE_SIZE / (1024 * 1024)))} مگابایت باشد.`,
+      }
+    }
+    validatedFile = {
+      originalName: rawFile.originalName || (kind === 'video' ? 'video' : 'photo'),
+      buffer,
+      mime,
+      kind,
+    }
+  }
+
   const { meKey, otherKey } = target
   const conversationId = conversationIdFor(meKey, otherKey)
   const [userA, userB] = [meKey, otherKey].sort()
   const now = new Date().toISOString()
   const id = uid('cm')
+  const attachmentId = validatedFile ? uid('cma') : ''
+  const saved = validatedFile ? saveChatBuffer(validatedFile.buffer, validatedFile.mime) : null
 
   db.exec('BEGIN')
   let seq = 0
@@ -1383,11 +1469,29 @@ export function sendChatMessage(user, targetUsername, body) {
     `).run(conversationId, userA, userB, now, now)
     const info = db
       .prepare('INSERT INTO chat_messages (id, conversation_id, sender, body, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(id, conversationId, meKey, bodyCheck.value, now)
+      .run(id, conversationId, meKey, caption, now)
     seq = Number(info.lastInsertRowid || 0)
     if (seq <= 0) {
       const row = db.prepare('SELECT seq FROM chat_messages WHERE id = ?').get(id)
       seq = Number(row?.seq || 0)
+    }
+    if (saved && validatedFile) {
+      db.prepare(`
+        INSERT INTO chat_attachments
+          (id, message_id, conversation_id, uploader, original_name, stored_name, mime, kind, size, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        attachmentId,
+        id,
+        conversationId,
+        meKey,
+        validatedFile.originalName,
+        saved.storedName,
+        validatedFile.mime,
+        validatedFile.kind,
+        saved.size,
+        now,
+      )
     }
     db.prepare(`
       INSERT INTO chat_reads (conversation_id, username, last_read_seq)
@@ -1401,6 +1505,7 @@ export function sendChatMessage(user, targetUsername, body) {
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
+    if (saved) deleteStoredFile(saved.storedName)
     throw err
   }
 
@@ -1410,10 +1515,33 @@ export function sendChatMessage(user, targetUsername, body) {
       id,
       seq,
       sender: 'me',
-      body: bodyCheck.value,
+      body: caption,
+      attachment: saved && validatedFile
+        ? {
+            id: attachmentId,
+            name: validatedFile.originalName,
+            mime: validatedFile.mime,
+            kind: validatedFile.kind,
+            size: saved.size,
+            url: `/api/portal/chat-files/${attachmentId}`,
+          }
+        : null,
       createdAt: now,
     },
   }
+}
+
+// Only the two participants of a conversation may view/download its media.
+export function resolveChatFile(user, fileId) {
+  const row = db.prepare('SELECT * FROM chat_attachments WHERE id = ?').get(fileId)
+  if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'فایل پیدا نشد.' }
+  const meKey = chatUserKey(user)
+  if (!meKey) return { ok: false, status: 403, reason: 'forbidden', message: 'به این فایل دسترسی ندارید.' }
+  const conv = db.prepare('SELECT user_a, user_b FROM conversations WHERE id = ?').get(row.conversation_id)
+  if (!conv || (conv.user_a !== meKey && conv.user_b !== meKey)) {
+    return { ok: false, status: 403, reason: 'forbidden', message: 'به این فایل دسترسی ندارید.' }
+  }
+  return { ok: true, file: row }
 }
 
 export function markChatRead(user, targetUsername, lastSeq) {

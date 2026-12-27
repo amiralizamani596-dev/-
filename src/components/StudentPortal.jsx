@@ -36,7 +36,7 @@ const studentCards = [
   { title: 'کارنامه و نمرات', desc: 'دسترسی سریع به نمره‌های آزمون‌ها و روند پیشرفت درسی.', meta: 'میانگین: ۱۸.۴' },
   { title: 'حضور و غیاب', desc: 'بررسی وضعیت حضور، تأخیرها و گزارش‌های ماهانه.', meta: 'حضور: ۹۶٪' },
   { title: 'اعلان‌ها و پیام‌ها', desc: 'دریافت اطلاعیه‌های مدرسه و پیام‌های مرتبط با درس‌ها.', meta: '۲ پیام جدید' },
-  { title: 'گفتگوی مستقیم', desc: 'گفتگوی متنی مستقیم با دبیران و مدیر مدرسه.', meta: 'چت آنلاین' },
+  { title: 'گفتگوی مستقیم', desc: 'گفتگوی مستقیم با دبیران، مدیر و هم‌کلاسی‌ها همراه با ارسال عکس و فیلم.', meta: 'چت آنلاین' },
 ]
 
 const adminCards = [
@@ -44,7 +44,7 @@ const adminCards = [
   { title: 'مدیریت کلاس‌ها', desc: 'برنامه‌ریزی کلاس‌ها، درس‌ها و تخصیص معلمان.', meta: '۱۸ کلاس فعال' },
   { title: 'گزارش‌گیری عملکرد', desc: 'تهیه گزارش‌های تحصیلی، حضور و وضعیت کلی مدرسه.', meta: '۱۲ گزارش آماده' },
   { title: 'ارسال اعلان', desc: 'اطلاع‌رسانی سریع به دانش‌آموزان و گروه‌های مختلف.', meta: 'ارسال گروهی' },
-  { title: 'گفتگوی مستقیم', desc: 'گفتگوی متنی مستقیم با دبیران، دانش‌آموزان و مدیران.', meta: 'چت آنلاین' },
+  { title: 'گفتگوی مستقیم', desc: 'گفتگوی مستقیم با دبیران، دانش‌آموزان و مدیران همراه با عکس و فیلم.', meta: 'چت آنلاین' },
   { title: 'مدیریت کاربران', desc: 'ساخت حساب، تعیین نقش، بازنشانی رمز و کنترل وضعیت کاربران.', meta: '۳ نقش کاربری' },
 ]
 
@@ -53,7 +53,7 @@ const teacherCards = [
   { title: 'ثبت حضور و غیاب', desc: 'ثبت وضعیت حضور، غیبت و تأخیر دانش‌آموزان هر جلسه.', meta: 'کلاس هشتم پویش' },
   { title: 'ثبت نمرات', desc: 'ثبت نمره‌های مستمر، آزمون‌ها و ارزیابی‌های کلاسی.', meta: '۸ مورد در انتظار' },
   { title: 'تکالیف و محتوا', desc: 'ارسال تکلیف، فایل آموزشی و پیگیری وضعیت تحویل.', meta: '۳ تکلیف فعال' },
-  { title: 'گفتگوی مستقیم', desc: 'گفتگوی متنی با دانش‌آموزان، دبیران و مدیر مدرسه.', meta: 'چت آنلاین' },
+  { title: 'گفتگوی مستقیم', desc: 'گفتگوی مستقیم با دانش‌آموزان، دبیران و مدیر همراه با ارسال عکس و فیلم.', meta: 'چت آنلاین' },
   { title: 'گزارش عملکرد کلاس', desc: 'بررسی پیشرفت تحصیلی و وضعیت کلی کلاس‌ها.', meta: 'میانگین: ۱۷.۹' },
 ]
 
@@ -117,6 +117,48 @@ const HOMEWORK_UPLOAD_TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'im
 const HOMEWORK_MAX_FILES = 5
 const HOMEWORK_MAX_FILE_SIZE = 10 * 1024 * 1024
 
+const CHAT_MEDIA_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+]
+const CHAT_IMAGE_MAX_SIZE = 10 * 1024 * 1024
+const CHAT_VIDEO_MAX_SIZE = 50 * 1024 * 1024
+const CHAT_MEDIA_ACCEPT =
+  '.jpg,.jpeg,.png,.webp,.gif,.mp4,.webm,.mov,image/jpeg,image/png,image/webp,image/gif,video/mp4,video/webm,video/quicktime'
+
+function isVideoChatFile(file) {
+  const type = String(file?.type || '').toLowerCase()
+  if (type.startsWith('video/')) return true
+  return /\.(mp4|webm|mov)$/i.test(file?.name || '')
+}
+
+function validateChatFile(file) {
+  if (!file) return ''
+  const type = String(file.type || '').toLowerCase()
+  const typeOk =
+    CHAT_MEDIA_TYPES.includes(type) || /\.(jpe?g|png|webp|gif|mp4|webm|mov)$/i.test(file.name || '')
+  if (!typeOk) return 'فقط عکس (JPG، PNG، WebP، GIF) یا فیلم (MP4، WebM، MOV) قابل ارسال است.'
+  if (!file.size) return 'فایل انتخاب‌شده خالی است.'
+  const video = isVideoChatFile(file)
+  const max = video ? CHAT_VIDEO_MAX_SIZE : CHAT_IMAGE_MAX_SIZE
+  if (file.size > max) {
+    return `حجم ${video ? 'فیلم' : 'عکس'} نباید بیشتر از ${toFaDigits(Math.round(max / (1024 * 1024)))} مگابایت باشد.`
+  }
+  return ''
+}
+
+function chatMessagePreview(message) {
+  const body = String(message?.body || '').trim()
+  if (body) return body
+  if (message?.attachment) return message.attachment.kind === 'video' ? 'فیلم' : 'عکس'
+  return ''
+}
+
 function formatBytesFa(bytes) {
   const n = Number(bytes) || 0
   if (n >= 1024 * 1024) return `${toFaDigits((n / (1024 * 1024)).toFixed(1))} مگابایت`
@@ -172,6 +214,7 @@ const chatRoleLabels = { student: 'دانش‌آموز', teacher: 'دبیر', ad
 const chatContactsSeed = {
   student: [
     { username: 'teacher', displayName: 'دبیر نمونه', role: 'teacher', className: '', unread: 1, lastMessage: 'سلام، تکلیف فصل ۳ را زودتر بارگذاری کن.', lastAt: new Date(Date.now() - 1000 * 60 * 18).toISOString(), lastSender: 'them' },
+    { username: 'student2', displayName: 'دانش‌آموز دوم', role: 'student', className: 'هشتم پویش', unread: 1, lastMessage: 'سلام، جزوه ریاضی رو داری؟', lastAt: new Date(Date.now() - 1000 * 60 * 35).toISOString(), lastSender: 'them' },
     { username: 'admin', displayName: 'مدیر مدرسه', role: 'admin', className: '', unread: 0, lastMessage: '', lastAt: '', lastSender: '' },
   ],
   teacher: [
@@ -188,6 +231,9 @@ const chatSeedMessages = {
   student: {
     teacher: [
       { id: 'cm-s1', seq: 1, sender: 'them', body: 'سلام، تکلیف فصل ۳ را زودتر بارگذاری کن.', createdAt: new Date(Date.now() - 1000 * 60 * 18).toISOString() },
+    ],
+    student2: [
+      { id: 'cm-s2', seq: 1, sender: 'them', body: 'سلام، جزوه ریاضی رو داری؟', createdAt: new Date(Date.now() - 1000 * 60 * 35).toISOString() },
     ],
   },
   teacher: {
@@ -286,14 +332,14 @@ const quickActions = {
     { title: 'ارسال تکلیف', desc: 'مشاهده تکالیف و ثبت ارسال تکلیف.', targetSection: 'homework', done: 'بخش تکالیف باز شد.' },
     { title: 'مشاهده آخرین نمرات', desc: 'مشاهده نمرات و وضعیت تحصیلی.', targetSection: 'grades', done: 'بخش نمرات باز شد.' },
     { title: 'پیام‌ها و اعلان‌ها', desc: 'مشاهده پیام‌ها و اعلان‌های مدرسه.', targetSection: 'messages', done: 'بخش پیام‌ها باز شد.' },
-    { title: 'گفتگوی مستقیم', desc: 'گفتگوی متنی با دبیران و مدیر مدرسه.', targetSection: 'chat', done: 'بخش گفتگو باز شد.' },
+    { title: 'گفتگوی مستقیم', desc: 'گفتگو با دبیران، مدیر و هم‌کلاسی‌ها همراه با عکس و فیلم.', targetSection: 'chat', done: 'بخش گفتگو باز شد.' },
   ],
   teacher: [
     { ...scheduleModal, title: 'مشاهده برنامه کلاسی', desc: 'برنامه کامل کلاس‌ها و زنگ‌های تدریس را مشاهده کنید.', action: 'بستن', done: 'برنامه کلاسی نمایش داده شد.' },
     { title: 'ثبت حضور و غیاب', desc: 'ثبت و بررسی حضور و غیاب دانش‌آموزان کلاس.', targetSection: 'attendance', done: 'بخش حضور و غیاب باز شد.' },
     { title: 'ثبت نمره', desc: 'ثبت و ویرایش نمرات با مقیاس ۵، ۱۰ یا ۲۰.', targetSection: 'grading', done: 'بخش ثبت نمره باز شد.' },
     { title: 'تکالیف و پیام‌ها', desc: 'مدیریت تکالیف، محتوا و ارتباطات آموزشی.', targetSection: 'teacher-homework', done: 'بخش تکالیف و محتوا باز شد.' },
-    { title: 'گفتگوی مستقیم', desc: 'گفتگوی متنی با دانش‌آموزان، دبیران و مدیر مدرسه.', targetSection: 'chat', done: 'بخش گفتگو باز شد.' },
+    { title: 'گفتگوی مستقیم', desc: 'گفتگو با دانش‌آموزان، دبیران و مدیر مدرسه همراه با عکس و فیلم.', targetSection: 'chat', done: 'بخش گفتگو باز شد.' },
   ],
   admin: [
     { title: 'مدیریت دانش‌آموزان', desc: 'مشاهده، ثبت و ویرایش اطلاعات دانش‌آموزان.', targetSection: 'admin-students', done: 'بخش دانش‌آموزان باز شد.' },
@@ -301,7 +347,7 @@ const quickActions = {
     { title: 'اعلان‌ها و اطلاع‌رسانی', desc: 'ایجاد و ارسال اعلان‌های مدرسه.', targetSection: 'admin-announcements', done: 'بخش اعلان‌ها باز شد.' },
     { title: 'گزارش‌های عملکرد', desc: 'مشاهده گزارش‌های مدیریتی و آموزشی.', targetSection: 'admin-reports', done: 'بخش گزارش‌ها باز شد.' },
     { title: 'مدیریت کاربران', desc: 'ساخت و مدیریت حساب‌های کاربران مدرسه.', targetSection: 'admin-users', done: 'بخش کاربران باز شد.' },
-    { title: 'گفتگوی مستقیم', desc: 'گفتگوی متنی با دانش‌آموزان، دبیران و مدیران.', targetSection: 'chat', done: 'بخش گفتگو باز شد.' },
+    { title: 'گفتگوی مستقیم', desc: 'گفتگو با دانش‌آموزان، دبیران و مدیران همراه با عکس و فیلم.', targetSection: 'chat', done: 'بخش گفتگو باز شد.' },
   ],
 }
 
@@ -552,6 +598,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
   const [chatOtherReadSeq, setChatOtherReadSeq] = useState(0)
   const [chatQuery, setChatQuery] = useState('')
   const [chatDraft, setChatDraft] = useState('')
+  const [chatFile, setChatFile] = useState(null)
   const [chatLoading, setChatLoading] = useState(false)
   const [chatSending, setChatSending] = useState(false)
   const [chatError, setChatError] = useState('')
@@ -2246,6 +2293,7 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     setChatOtherReadSeq(0)
     setChatQuery('')
     setChatDraft('')
+    setChatFile(null)
     setChatError('')
     setChatLoading(false)
     setChatSending(false)
@@ -2311,7 +2359,8 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
               ? {
                   ...contact,
                   unread: 0,
-                  lastMessage: last.body,
+                  lastMessage: chatMessagePreview(last),
+                  lastKind: last.attachment?.kind || '',
                   lastAt: last.createdAt,
                   lastSender: last.sender,
                 }
@@ -2364,32 +2413,73 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     setChatOtherReadSeq(0)
     setChatError('')
     setChatDraft('')
+    setChatFile(null)
     setChatLoading(!isMockMode)
+  }
+
+  const handleChatFilePick = (e) => {
+    const picked = e.target.files && e.target.files[0] ? e.target.files[0] : null
+    e.target.value = ''
+    if (!picked) return
+    const fileError = validateChatFile(picked)
+    if (fileError) {
+      setChatError(fileError)
+      return
+    }
+    setChatFile(picked)
+    setChatError('')
   }
 
   const submitChatMessage = async (e) => {
     if (e?.preventDefault) e.preventDefault()
     const body = chatDraft.trim()
-    if (!body || !chatActive || chatSending) return
+    const file = chatFile
+    if ((!body && !file) || !chatActive || chatSending) return
     if (body.length > 2000) {
       setChatError('متن پیام نباید بیشتر از ۲۰۰۰ نویسه باشد.')
       return
     }
+    if (file) {
+      const fileError = validateChatFile(file)
+      if (fileError) {
+        setChatError(fileError)
+        return
+      }
+    }
     if (isMockMode) {
       const existing = mockChatMessages[chatActive] || []
+      const attachment = file
+        ? {
+            id: `cma-local-${Date.now()}`,
+            name: file.name,
+            mime: file.type || (isVideoChatFile(file) ? 'video/mp4' : 'image/jpeg'),
+            kind: isVideoChatFile(file) ? 'video' : 'image',
+            size: file.size,
+            url: typeof URL !== 'undefined' && URL.createObjectURL ? URL.createObjectURL(file) : '',
+          }
+        : null
       const item = {
         id: `cm-local-${Date.now()}`,
         seq: (existing.length ? existing[existing.length - 1].seq : 0) + 1,
         sender: 'me',
         body,
+        attachment,
         createdAt: new Date().toISOString(),
       }
       setMockChatMessages((prev) => ({ ...prev, [chatActive]: [...(prev[chatActive] || []), item] }))
       setChatDraft('')
+      setChatFile(null)
       setChatContacts((items) =>
         items.map((contact) =>
           contact.username === chatActive
-            ? { ...contact, lastMessage: body, lastAt: item.createdAt, lastSender: 'me', unread: 0 }
+            ? {
+                ...contact,
+                lastMessage: chatMessagePreview(item),
+                lastKind: attachment?.kind || '',
+                lastAt: item.createdAt,
+                lastSender: 'me',
+                unread: 0,
+              }
             : contact,
         ),
       )
@@ -2397,7 +2487,16 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     }
     setChatSending(true)
     setChatError('')
-    const res = await portalApi.chat.sendMessage(chatActive, body)
+    let payload
+    if (file) {
+      const form = new FormData()
+      if (body) form.append('body', body)
+      form.append('file', file, file.name)
+      payload = form
+    } else {
+      payload = { body }
+    }
+    const res = await portalApi.chat.sendMessage(chatActive, payload)
     setChatSending(false)
     if (!res.ok) {
       setChatError(res.message || 'ارسال پیام ناموفق بود.')
@@ -2406,10 +2505,18 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
     const item = res.item
     setChatMessages((prev) => [...prev, item])
     setChatDraft('')
+    setChatFile(null)
     setChatContacts((items) =>
       items.map((contact) =>
         contact.username === chatActive
-          ? { ...contact, lastMessage: item.body, lastAt: item.createdAt, lastSender: 'me', unread: 0 }
+          ? {
+              ...contact,
+              lastMessage: chatMessagePreview(item),
+              lastKind: item.attachment?.kind || '',
+              lastAt: item.createdAt,
+              lastSender: 'me',
+              unread: 0,
+            }
           : contact,
       ),
     )
@@ -3681,8 +3788,8 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                 <h2>گفتگوها</h2>
                 <p>
                   {role === 'student'
-                    ? 'گفتگوی متنی مستقیم با دبیران و مدیر مدرسه.'
-                    : 'گفتگوی متنی مستقیم با کاربران مدرسه.'}
+                    ? 'گفتگوی مستقیم با دبیران، مدیر مدرسه و سایر دانش‌آموزان؛ متن، عکس و فیلم.'
+                    : 'گفتگوی مستقیم با کاربران مدرسه؛ متن، عکس و فیلم.'}
                 </p>
               </div>
               <div className={`portal-chat ${chatActive ? 'has-active' : ''}`}>
@@ -3726,6 +3833,12 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                                     ? `${contact.lastSender === 'me' ? 'شما: ' : ''}${contact.lastMessage}`
                                     : 'شروع گفتگو'}
                                 </span>
+                                {contact.lastKind === 'video' && (
+                                  <Icon name="video" size={13} className="portal-chat-preview-icon" />
+                                )}
+                                {contact.lastKind === 'image' && (
+                                  <Icon name="image" size={13} className="portal-chat-preview-icon" />
+                                )}
                                 {Number(contact.unread) > 0 && (
                                   <span className="portal-chat-unread">{toFaDigits(contact.unread)}</span>
                                 )}
@@ -3776,12 +3889,41 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                         ) : chatMessages.length ? (
                           chatMessages.map((message, index) => {
                             const isLastMine = message.sender === 'me' && index === chatMessages.length - 1
+                            const attachment = message.attachment || null
                             return (
                               <div
                                 key={message.id}
-                                className={`portal-chat-msg ${message.sender === 'me' ? 'out' : 'in'}`}
+                                className={`portal-chat-msg ${message.sender === 'me' ? 'out' : 'in'}${attachment ? ' has-media' : ''}`}
                               >
-                                <p>{message.body}</p>
+                                {attachment && attachment.kind === 'video' && (
+                                  <video
+                                    className="portal-chat-media"
+                                    src={attachment.url}
+                                    controls
+                                    preload="metadata"
+                                    playsInline
+                                    aria-label={`فیلم ارسالی: ${attachment.name}`}
+                                  >
+                                    مرورگر شما امکان پخش این فیلم را ندارد.
+                                  </video>
+                                )}
+                                {attachment && attachment.kind !== 'video' && (
+                                  <a
+                                    className="portal-chat-media-link"
+                                    href={attachment.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    title={`مشاهده ${attachment.name}`}
+                                  >
+                                    <img
+                                      className="portal-chat-media"
+                                      src={attachment.url}
+                                      alt={attachment.name}
+                                      loading="lazy"
+                                    />
+                                  </a>
+                                )}
+                                {message.body ? <p>{message.body}</p> : null}
                                 <small>
                                   {formatChatTime(message.createdAt)}
                                   {isLastMine && message.seq <= chatOtherReadSeq ? ' • خوانده شد' : ''}
@@ -3794,33 +3936,66 @@ export default function StudentPortal({ onBack, mode = 'student' }) {
                         )}
                       </div>
                       {chatError && <p className="portal-chat-error" role="alert">{chatError}</p>}
-                      <form className="portal-chat-form" onSubmit={submitChatMessage}>
-                        <textarea
-                          value={chatDraft}
-                          onChange={(e) => {
-                            setChatDraft(e.target.value)
-                            if (chatError) setChatError('')
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.shiftKey) {
-                              e.preventDefault()
-                              void submitChatMessage()
-                            }
-                          }}
-                          rows={1}
-                          maxLength={2000}
-                          placeholder="پیام خود را بنویسید..."
-                          aria-label="متن پیام"
-                        />
-                        <button
-                          type="submit"
-                          className="btn btn-primary"
-                          disabled={chatSending || !chatDraft.trim()}
-                          aria-label="ارسال پیام"
-                          title="ارسال پیام"
-                        >
-                          {chatSending ? <span className="spinner" aria-hidden="true" /> : <Icon name="send" size={18} />}
-                        </button>
+                      <form className={`portal-chat-form${chatFile ? ' has-file' : ''}`} onSubmit={submitChatMessage}>
+                        {chatFile && (
+                          <div className="portal-chat-file-chip">
+                            <Icon name={isVideoChatFile(chatFile) ? 'video' : 'image'} size={16} />
+                            <span>{chatFile.name}</span>
+                            <small>{formatBytesFa(chatFile.size)}</small>
+                            <button
+                              type="button"
+                              className="portal-file-remove"
+                              onClick={() => setChatFile(null)}
+                              aria-label={`حذف ${chatFile.name} از پیام`}
+                              title="حذف فایل"
+                            >
+                              <Icon name="close" size={14} />
+                            </button>
+                          </div>
+                        )}
+                        <div className="portal-chat-form-row">
+                          <input
+                            id="portal-chat-file"
+                            className="portal-chat-file-input"
+                            type="file"
+                            accept={CHAT_MEDIA_ACCEPT}
+                            onChange={handleChatFilePick}
+                          />
+                          <label
+                            htmlFor="portal-chat-file"
+                            className="portal-chat-attach-btn"
+                            title="ارسال عکس یا فیلم"
+                            aria-label="انتخاب عکس یا فیلم"
+                          >
+                            <Icon name="paperclip" size={18} />
+                          </label>
+                          <textarea
+                            value={chatDraft}
+                            onChange={(e) => {
+                              setChatDraft(e.target.value)
+                              if (chatError) setChatError('')
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' && !e.shiftKey) {
+                                e.preventDefault()
+                                void submitChatMessage()
+                              }
+                            }}
+                            rows={1}
+                            maxLength={2000}
+                            placeholder={chatFile ? 'توضیح برای عکس یا فیلم (اختیاری)...' : 'پیام خود را بنویسید...'}
+                            aria-label="متن پیام"
+                          />
+                          <button
+                            type="submit"
+                            className="btn btn-primary"
+                            disabled={chatSending || (!chatDraft.trim() && !chatFile)}
+                            aria-label="ارسال پیام"
+                            title="ارسال پیام"
+                          >
+                            {chatSending ? <span className="spinner" aria-hidden="true" /> : <Icon name="send" size={18} />}
+                          </button>
+                        </div>
                       </form>
                     </>
                   ) : (

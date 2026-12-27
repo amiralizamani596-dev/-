@@ -62,7 +62,7 @@ export const portalApi = {
   chat: {
     overview: () => mutation('/api/portal/chat', 'GET'),
     messages: (username) => mutation(`/api/portal/chat/${encodeURIComponent(username)}/messages`, 'GET'),
-    sendMessage: (username, body) => mutation(`/api/portal/chat/${encodeURIComponent(username)}/messages`, 'POST', { body }),
+    sendMessage: (username, payload) => mutation(`/api/portal/chat/${encodeURIComponent(username)}/messages`, 'POST', payload),
     markRead: (username, lastSeq) => mutation(`/api/portal/chat/${encodeURIComponent(username)}/read`, 'POST', { lastSeq }),
   },
   student: {

@@ -39,6 +39,7 @@ import {
   getChatOverview,
   getChatMessages,
   sendChatMessage,
+  resolveChatFile,
   markChatRead,
   markMessageRead,
   replyToMessage,
@@ -63,6 +64,7 @@ import {
 import { DB_FILE } from './db.js'
 import {
   homeworkUpload,
+  chatUpload,
   decodeOriginalName,
   isUploadError,
   uploadErrorMessage,
@@ -146,7 +148,8 @@ const CONTENT_SECURITY_POLICY = [
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
-  "img-src 'self' data:",
+  "img-src 'self' data: blob:",
+  "media-src 'self' blob:",
   "connect-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",
@@ -626,10 +629,54 @@ app.get('/api/portal/chat/:username/messages', (req, res) => {
   sendResult(res, getChatMessages(user, req.params.username))
 })
 
-app.post('/api/portal/chat/:username/messages', (req, res) => {
+app.post(
+  '/api/portal/chat/:username/messages',
+  (req, res, next) => {
+    // Authenticate before parsing a potentially large upload.
+    const user = currentChatUser(req, res)
+    if (!user) return
+    req.chatUser = user
+    next()
+  },
+  chatUpload,
+  (req, res) => {
+    const file = req.file
+      ? {
+          originalName: decodeOriginalName(req.file.originalname),
+          buffer: req.file.buffer,
+        }
+      : null
+    sendResult(res, sendChatMessage(req.chatUser, req.params.username, { body: req.body?.body, file }), 201)
+  },
+)
+
+// Authenticated view/download endpoint for chat images and videos.
+// Only the two participants of the conversation can access each file.
+app.get('/api/portal/chat-files/:id', (req, res) => {
   const user = currentChatUser(req, res)
   if (!user) return
-  sendResult(res, sendChatMessage(user, req.params.username, req.body?.body), 201)
+  const result = resolveChatFile(user, req.params.id)
+  if (!result.ok) {
+    return res.status(result.status || 404).json({
+      ok: false,
+      reason: result.reason || 'not_found',
+      message: result.message || 'فایل پیدا نشد.',
+    })
+  }
+  const file = result.file
+  const filePath = path.join(UPLOAD_DIR, path.basename(String(file.stored_name || '')))
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ ok: false, reason: 'not_found', message: 'فایل روی سرور پیدا نشد.' })
+  }
+  const download = req.query.download === '1'
+  const asciiFallback = String(file.original_name || 'file')
+    .replace(/[^\x20-\x7e]/g, '_')
+    .replace(/["\\]/g, '_')
+  const encoded = encodeURIComponent(String(file.original_name || 'file'))
+  res.setHeader('Content-Type', file.mime)
+  res.setHeader('Content-Disposition', `${download ? 'attachment' : 'inline'}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`)
+  res.setHeader('Cache-Control', 'private, max-age=3600')
+  return res.sendFile(filePath)
 })
 
 app.post('/api/portal/chat/:username/read', (req, res) => {
