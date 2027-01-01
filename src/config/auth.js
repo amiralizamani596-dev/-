@@ -11,6 +11,10 @@ export const AUTH_CONFIG = {
     username: 'admin',
     password: '1234',
   },
+  parent: {
+    username: 'parent',
+    password: '1234',
+  },
 }
 
 export const SESSION_STORAGE_KEY = 'madreseyar.session.v1'

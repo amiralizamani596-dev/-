@@ -21,6 +21,7 @@ import { getSession, signOut } from './services/session'
 const VIEW_HASH = {
   home: '#home',
   'student-login': '#student-login',
+  'parent-login': '#parent-login',
   'staff-access': '#staff-access',
   'admin-login': '#admin-login',
   'teacher-login': '#teacher-login',
@@ -29,6 +30,7 @@ const VIEW_HASH = {
 function viewFromHash(hash) {
   const h = (hash || '').toLowerCase()
   if (h === VIEW_HASH['student-login']) return 'student-login'
+  if (h === VIEW_HASH['parent-login']) return 'parent-login'
   if (h === VIEW_HASH['staff-access']) return 'staff-access'
   if (h === VIEW_HASH['admin-login']) return 'admin-login'
   if (h === VIEW_HASH['teacher-login']) return 'teacher-login'
@@ -44,6 +46,7 @@ function readSession() {
     return {
       view: typeof data.view === 'string' ? data.view : 'home',
       studentAuthed: !!data.studentAuthed,
+      parentAuthed: !!data.parentAuthed,
       adminAuthed: !!data.adminAuthed,
       teacherAuthed: !!data.teacherAuthed,
     }
@@ -59,6 +62,7 @@ function getInitialState() {
   return {
     view,
     studentAuthed: !!saved?.studentAuthed,
+    parentAuthed: !!saved?.parentAuthed,
     adminAuthed: !!saved?.adminAuthed,
     teacherAuthed: !!saved?.teacherAuthed,
   }
@@ -68,6 +72,7 @@ function App() {
   const [initial] = useState(getInitialState)
   const [view, setViewState] = useState(initial.view)
   const [studentAuthed, setStudentAuthed] = useState(isMockMode ? initial.studentAuthed : false)
+  const [parentAuthed, setParentAuthed] = useState(isMockMode ? initial.parentAuthed : false)
   const [adminAuthed, setAdminAuthed] = useState(isMockMode ? initial.adminAuthed : false)
   const [teacherAuthed, setTeacherAuthed] = useState(isMockMode ? initial.teacherAuthed : false)
   const [sessionChecked, setSessionChecked] = useState(isMockMode)
@@ -106,10 +111,12 @@ function App() {
         if (cancelled) return
         if (result?.ok) {
           setStudentAuthed(result.role === 'student')
+          setParentAuthed(result.role === 'parent')
           setAdminAuthed(result.role === 'admin')
           setTeacherAuthed(result.role === 'teacher')
         } else {
           setStudentAuthed(false)
+          setParentAuthed(false)
           setAdminAuthed(false)
           setTeacherAuthed(false)
         }
@@ -125,12 +132,12 @@ function App() {
     try {
       sessionStorage.setItem(
         SESSION_STORAGE_KEY,
-        JSON.stringify({ view, studentAuthed, adminAuthed, teacherAuthed }),
+        JSON.stringify({ view, studentAuthed, parentAuthed, adminAuthed, teacherAuthed }),
       )
     } catch {
       // ignore storage errors
     }
-  }, [view, studentAuthed, adminAuthed, teacherAuthed])
+  }, [view, studentAuthed, parentAuthed, adminAuthed, teacherAuthed])
 
   useEffect(() => {
     if (view !== 'home') return undefined
@@ -157,14 +164,16 @@ function App() {
   useEffect(() => {
     let title = 'مدرسه‌یار | سامانه هوشمند مدیریت مدرسه'
     if (view === 'student-login') title = studentAuthed ? 'پنل دانش‌آموز | مدرسه‌یار' : 'ورود دانش‌آموز | مدرسه‌یار'
+    else if (view === 'parent-login') title = parentAuthed ? 'پنل والدین | مدرسه‌یار' : 'ورود اولیا | مدرسه‌یار'
     else if (view === 'staff-access') title = 'ورود مدیر یا دبیر | مدرسه‌یار'
     else if (view === 'admin-login') title = adminAuthed ? 'پنل مدیر | مدرسه‌یار' : 'ورود مدیر | مدرسه‌یار'
     else if (view === 'teacher-login') title = teacherAuthed ? 'پنل دبیر | مدرسه‌یار' : 'ورود دبیر | مدرسه‌یار'
     document.title = title
-  }, [view, studentAuthed, adminAuthed, teacherAuthed])
+  }, [view, studentAuthed, parentAuthed, adminAuthed, teacherAuthed])
 
   const goHome = () => {
     setStudentAuthed(false)
+    setParentAuthed(false)
     setAdminAuthed(false)
     setTeacherAuthed(false)
     if (!isMockMode) {
@@ -175,6 +184,7 @@ function App() {
   }
 
   const goStaffAccess = () => {
+    setParentAuthed(false)
     setAdminAuthed(false)
     setTeacherAuthed(false)
     navigate('staff-access')
@@ -238,12 +248,57 @@ function App() {
     )
   }
 
+  if (view === 'parent-login') {
+    if (!parentAuthed) {
+      return (
+        <div className="app">
+          <LoginPage
+            role="parent"
+            onSuccess={() => {
+              setParentAuthed(true)
+              window.scrollTo({ top: 0 })
+            }}
+            onBack={goHome}
+            eyebrow="حساب کاربری ولی دانش‌آموز"
+            title="ورود به پنل والدین"
+            description="برای پیگیری نمرات، حضور و غیاب، تکالیف و اعلان‌های مدرسه فرزندتان وارد حساب خود شوید."
+            submitLabel="ورود به پنل والدین"
+            sideBadge="پیگیری آسان و شفاف"
+            sideTitle="همراهی تحصیلی فرزند، در هر زمان"
+            sideItems={[
+              'مشاهده نمرات و وضعیت تحصیلی فرزند',
+              'پیگیری حضور، غیاب و تأخیرها',
+              'بررسی تکالیف و وضعیت تحویل آن‌ها',
+              'دریافت اعلان‌ها و پیام‌های مدرسه',
+            ]}
+            sideStats={[
+              { value: '۲۴/۷', label: 'دسترسی به اطلاعات' },
+              { value: 'شفاف', label: 'پیگیری تحصیلی' },
+            ]}
+          />
+        </div>
+      )
+    }
+
+    return (
+      <div className="app">
+        <a href="#portal-main" className="skip-link">پرش به محتوای اصلی</a>
+        <StudentPortal mode="parent" onBack={goHome} />
+      </div>
+    )
+  }
+
   if (view === 'staff-access') {
     return (
       <div className="app">
         <StaffAccess
           onAdminSelect={() => { navigate('admin-login'); window.scrollTo({ top: 0 }) }}
           onTeacherSelect={() => { navigate('teacher-login'); window.scrollTo({ top: 0 }) }}
+          onParentSelect={() => {
+            setParentAuthed(false)
+            navigate('parent-login')
+            window.scrollTo({ top: 0 })
+          }}
           onBack={goHome}
         />
       </div>
@@ -339,6 +394,11 @@ function App() {
         onStudentLogin={() => {
           setStudentAuthed(false)
           navigate('student-login')
+          window.scrollTo({ top: 0 })
+        }}
+        onParentLogin={() => {
+          setParentAuthed(false)
+          navigate('parent-login')
           window.scrollTo({ top: 0 })
         }}
         onStaffLogin={() => {

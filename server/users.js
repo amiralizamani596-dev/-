@@ -3,7 +3,7 @@ import { db, DB_FILE } from './db.js'
 import { validateText, validatePhone, validateBoolean } from './validation.js'
 
 const SALT_ROUNDS = 10
-export const VALID_ROLES = ['student', 'teacher', 'admin']
+export const VALID_ROLES = ['student', 'teacher', 'admin', 'parent']
 
 function parseSettings(raw) {
   try {
@@ -111,7 +111,25 @@ function linkStudentRecords(user) {
   db.prepare('UPDATE grades SET student_name = ? WHERE student_username = ?').run(user.displayName, key)
 }
 
-export async function registerUser({ username, password, role, displayName, className }) {
+function setParentLink(parentKey, childKey) {
+  db.prepare('DELETE FROM parent_links WHERE parent_username = ?').run(parentKey)
+  if (!childKey) return
+  db.prepare(
+    'INSERT OR IGNORE INTO parent_links (parent_username, student_username, created_at) VALUES (?, ?, ?)',
+  ).run(parentKey, childKey, new Date().toISOString())
+}
+
+function validateParentChild(childUsername) {
+  const childKey = normalizeUsername(childUsername)
+  if (!childKey) return { ok: true, childKey: '' }
+  const child = findUser(childKey)
+  if (!child || child.role !== 'student') {
+    return { ok: false, reason: 'invalid_child', message: 'دانش‌آموز انتخاب‌شده برای حساب ولی پیدا نشد.' }
+  }
+  return { ok: true, childKey }
+}
+
+export async function registerUser({ username, password, role, displayName, className, childUsername }) {
   const trimmed = String(username || '').trim()
   const key = normalizeUsername(trimmed)
 
@@ -122,6 +140,16 @@ export async function registerUser({ username, password, role, displayName, clas
     return { ok: false, reason: 'invalid_role' }
   }
 
+  let childKey = ''
+  if (role === 'parent') {
+    const childCheck = validateParentChild(childUsername)
+    if (!childCheck.ok) return childCheck
+    childKey = childCheck.childKey
+    if (childKey === key) {
+      return { ok: false, reason: 'invalid_child', message: 'حساب ولی نمی‌تواند به خودش به‌عنوان فرزند متصل شود.' }
+    }
+  }
+
   const passwordHash = await bcrypt.hash(String(password), SALT_ROUNDS)
   const user = {
     id: `usr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -130,7 +158,7 @@ export async function registerUser({ username, password, role, displayName, clas
     passwordHash,
     role,
     displayName: String(displayName || '').trim() || trimmed,
-    className: String(className || '').trim().slice(0, 80),
+    className: role === 'parent' ? '' : String(className || '').trim().slice(0, 80),
     phone: '',
     settings: { notifications: true, summary: true },
     active: true,
@@ -152,6 +180,7 @@ export async function registerUser({ username, password, role, displayName, clas
   )
 
   if (role === 'student') linkStudentRecords(user)
+  if (role === 'parent') setParentLink(key, childKey)
 
   return { ok: true, user }
 }
@@ -195,6 +224,20 @@ export function updateUser(id, patch = {}) {
   if (patch.active !== undefined) {
     next.active = Boolean(patch.active)
   }
+  if (next.role === 'parent') {
+    // Parents are linked to a child, not to a class.
+    next.className = ''
+  }
+
+  let nextChildKey = ''
+  if (next.role === 'parent' && patch.childUsername !== undefined) {
+    const childCheck = validateParentChild(patch.childUsername)
+    if (!childCheck.ok) return childCheck
+    nextChildKey = childCheck.childKey
+    if (nextChildKey && nextChildKey === target.usernameKey) {
+      return { ok: false, reason: 'invalid_child', message: 'حساب ولی نمی‌تواند به خودش به‌عنوان فرزند متصل شود.' }
+    }
+  }
 
   db.prepare(`
     UPDATE users SET display_name = ?, class_name = ?, role = ?, active = ? WHERE id = ?
@@ -209,6 +252,14 @@ export function updateUser(id, patch = {}) {
     // The person is no longer a student account; keep historical rows but unlink them.
     db.prepare("UPDATE attendance SET student_username = '' WHERE student_username = ?").run(target.usernameKey)
     db.prepare("UPDATE grades SET student_username = '' WHERE student_username = ?").run(target.usernameKey)
+    // No longer a student: remove any parent links pointing at this account.
+    db.prepare('DELETE FROM parent_links WHERE student_username = ?').run(target.usernameKey)
+  }
+
+  if (next.role === 'parent') {
+    if (patch.childUsername !== undefined) setParentLink(target.usernameKey, next.role === 'parent' ? nextChildKey : '')
+  } else {
+    db.prepare('DELETE FROM parent_links WHERE parent_username = ?').run(target.usernameKey)
   }
 
   return { ok: true, user: updated }
@@ -232,6 +283,7 @@ export function deleteUser(id) {
     db.prepare("UPDATE students SET username = '' WHERE username = ?").run(key)
     db.prepare("UPDATE attendance SET student_username = '' WHERE student_username = ?").run(key)
     db.prepare("UPDATE grades SET student_username = '' WHERE student_username = ?").run(key)
+    db.prepare('DELETE FROM parent_links WHERE parent_username = ? OR student_username = ?').run(key, key)
     db.exec('COMMIT')
   } catch (err) {
     db.exec('ROLLBACK')
@@ -266,6 +318,7 @@ export function updateProfile(username, { displayName, phone } = {}) {
     db.prepare('UPDATE attendance SET student_name = ? WHERE student_username = ?').run(nextName, target.usernameKey)
     db.prepare('UPDATE grades SET student_name = ? WHERE student_username = ?').run(nextName, target.usernameKey)
   }
+  db.prepare('UPDATE group_messages SET sender_name = ? WHERE sender = ?').run(nextName, target.usernameKey)
 
   return { ok: true, user: { ...target, displayName: nextName, phone: nextPhone } }
 }
@@ -296,7 +349,14 @@ export function publicUser(user) {
 }
 
 export function publicProfile(user) {
-  const roleTitle = user.role === 'admin' ? 'مدیر' : user.role === 'teacher' ? 'دبیر' : 'دانش‌آموز'
+  const roleTitle =
+    user.role === 'admin'
+      ? 'مدیر'
+      : user.role === 'teacher'
+        ? 'دبیر'
+        : user.role === 'parent'
+          ? 'ولی'
+          : 'دانش‌آموز'
   return {
     name: user.displayName,
     username: user.username,
@@ -307,13 +367,34 @@ export function publicProfile(user) {
   }
 }
 
+function parentChildInfo(usernameKey) {
+  if (!usernameKey) return { childUsername: '', childName: '' }
+  const row = db
+    .prepare(
+      `SELECT u.username AS username, u.display_name AS display_name
+       FROM parent_links pl
+       JOIN users u ON u.username_key = pl.student_username
+       WHERE pl.parent_username = ?
+       ORDER BY pl.created_at ASC
+       LIMIT 1`,
+    )
+    .get(usernameKey)
+  return {
+    childUsername: row?.username || '',
+    childName: row?.display_name || '',
+  }
+}
+
 export function publicAdminUser(user) {
+  const child = user.role === 'parent' ? parentChildInfo(user.usernameKey || normalizeUsername(user.username)) : null
   return {
     id: user.id,
     username: user.username,
     role: user.role,
     displayName: user.displayName,
     className: user.className || '',
+    childUsername: child?.childUsername || '',
+    childName: child?.childName || '',
     active: user.active !== false,
     createdAt: user.createdAt,
   }

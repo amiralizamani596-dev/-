@@ -60,7 +60,8 @@ export default function LoginPage({
   const [fieldErrors, setFieldErrors] = useState({})
 
   const isSignup = mode === 'signup'
-  const canSignup = !isMockMode
+  // Public self-registration is only available for student accounts.
+  const canSignup = !isMockMode && role === 'student'
   const passwordStrength = getPasswordStrength(password)
 
   const validateField = (name, value, signup = isSignup) => {

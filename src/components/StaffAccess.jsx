@@ -3,7 +3,7 @@ import ThemeToggle from './ThemeToggle'
 import BrandMark from './BrandMark'
 import Icon from './Icon'
 
-export default function StaffAccess({ onAdminSelect, onTeacherSelect, onBack }) {
+export default function StaffAccess({ onAdminSelect, onTeacherSelect, onParentSelect, onBack }) {
   const adminBtnRef = useRef(null)
   const teacherBtnRef = useRef(null)
 
@@ -106,9 +106,15 @@ export default function StaffAccess({ onAdminSelect, onTeacherSelect, onBack }) 
             </article>
           </div>
 
-          <div className="staff-access-note card">
+          <div className="staff-access-note card staff-access-note-row">
             <span className="staff-access-note-icon" aria-hidden="true"><Icon name="graduationCap" size={19} /></span>
             <span><strong>دانش‌آموز هستید؟</strong> از صفحه اصلی گزینه «ورود به حساب دانش‌آموز» را انتخاب کنید.</span>
+            {onParentSelect && (
+              <button type="button" className="btn btn-secondary staff-access-parent-btn" onClick={onParentSelect}>
+                <Icon name="user" size={17} />
+                <span>ورود اولیا</span>
+              </button>
+            )}
           </div>
         </div>
       </main>

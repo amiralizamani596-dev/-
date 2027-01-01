@@ -285,9 +285,61 @@ function ensureAttendanceRows(className, date) {
   }
 }
 
-function teacherAttendanceData() {
-  const className = getMeta('attendance.className', 'هشتم پویش')
-  const date = getMeta('attendance.date', nowFaDate())
+function listClassNames() {
+  const names = []
+  const seen = new Set()
+  const add = (value) => {
+    const name = String(value || '').trim()
+    if (!name || seen.has(name)) return
+    seen.add(name)
+    names.push(name)
+  }
+  for (const row of db.prepare('SELECT name FROM classes ORDER BY seq ASC').all()) add(row.name)
+  for (const row of db.prepare("SELECT DISTINCT class_name FROM students WHERE class_name <> '' ORDER BY class_name ASC").all()) {
+    add(row.class_name)
+  }
+  for (const row of db
+    .prepare("SELECT DISTINCT class_name FROM users WHERE role = 'student' AND class_name <> ''")
+    .all()) {
+    add(row.class_name)
+  }
+  return names
+}
+
+function attendanceHistoryFor(row) {
+  const params = []
+  let where = ''
+  if (row.student_username) {
+    where = `(LOWER(student_username) = ? OR (student_username = '' AND student_name = ? AND class_name = ?))`
+    params.push(normalizeUsername(row.student_username), row.student_name, row.class_name)
+  } else {
+    where = `(student_username = '' AND student_name = ? AND class_name = ?)`
+    params.push(row.student_name, row.class_name)
+  }
+  const rows = db.prepare(`SELECT date, status FROM attendance WHERE ${where} ORDER BY rowid DESC`).all(...params)
+  const counts = { present: 0, late: 0, absent: 0, total: rows.length }
+  for (const r of rows) {
+    if (counts[r.status] !== undefined) counts[r.status] += 1
+  }
+  return {
+    ...counts,
+    recent: rows.slice(0, 6).map((r) => ({ date: r.date, status: r.status })),
+  }
+}
+
+function resolveAttendanceSelection(className, date) {
+  const classes = listClassNames()
+  const wantedClass = String(className || '').trim()
+  const metaClass = String(getMeta('attendance.className', '') || '').trim()
+  let selectedClass = wantedClass || metaClass || classes[0] || ''
+  if (classes.length && !classes.includes(selectedClass)) {
+    selectedClass = classes.includes(metaClass) ? metaClass : classes[0]
+  }
+  const wantedDate = String(date || '').trim()
+  return { classes, className: selectedClass, date: wantedDate || nowFaDate() }
+}
+
+function teacherAttendanceDataFor(className, date) {
   ensureAttendanceRows(className, date)
   const rows = db
     .prepare('SELECT * FROM attendance WHERE class_name = ? AND date = ? ORDER BY sort ASC, rowid ASC')
@@ -295,8 +347,62 @@ function teacherAttendanceData() {
   return {
     className,
     date,
-    students: rows.map((row) => ({ id: row.id, name: row.student_name, status: row.status })),
+    students: rows.map((row) => ({
+      id: row.id,
+      name: row.student_name,
+      username: row.student_username || '',
+      status: row.status,
+      history: attendanceHistoryFor(row),
+    })),
   }
+}
+
+export function getTeacherAttendance({ className, date } = {}) {
+  const sel = resolveAttendanceSelection(className, date)
+  const data = teacherAttendanceDataFor(sel.className, sel.date)
+  return { ok: true, classes: sel.classes, ...data }
+}
+
+export function setAttendanceStatus({ id, status, className, date } = {}) {
+  if (typeof id !== 'string' || !id || id.length > 100 || !ALLOWED_ATTENDANCE.has(status)) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: 'اطلاعات حضور و غیاب نامعتبر است.' }
+  }
+  const sel = resolveAttendanceSelection(className, date)
+  if (!sel.className) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: 'کلاسی برای ثبت حضور و غیاب پیدا نشد.' }
+  }
+  ensureAttendanceRows(sel.className, sel.date)
+  const row = db
+    .prepare('SELECT * FROM attendance WHERE id = ? AND class_name = ? AND date = ?')
+    .get(id, sel.className, sel.date)
+  if (!row) {
+    return { ok: false, status: 404, reason: 'not_found', message: 'دانش‌آموز در این جلسه پیدا نشد.' }
+  }
+  db.prepare('UPDATE attendance SET status = ? WHERE id = ?').run(status, row.id)
+  setMeta('attendance.className', sel.className)
+  setMeta('attendance.date', sel.date)
+  const data = teacherAttendanceDataFor(sel.className, sel.date)
+  return {
+    ok: true,
+    item: { id: row.id, status },
+    attendance: { classes: sel.classes, ...data },
+  }
+}
+
+export function markAllAttendancePresent({ className, date } = {}) {
+  const sel = resolveAttendanceSelection(className, date)
+  if (!sel.className) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: 'کلاسی برای ثبت حضور و غیاب پیدا نشد.' }
+  }
+  ensureAttendanceRows(sel.className, sel.date)
+  db.prepare("UPDATE attendance SET status = 'present' WHERE class_name = ? AND date = ?").run(
+    sel.className,
+    sel.date,
+  )
+  setMeta('attendance.className', sel.className)
+  setMeta('attendance.date', sel.date)
+  const data = teacherAttendanceDataFor(sel.className, sel.date)
+  return { ok: true, attendance: { classes: sel.classes, ...data } }
 }
 
 function studentNamesFor(user) {
@@ -458,20 +564,28 @@ export function getStudentBootstrap(user) {
     attendance: studentAttendanceFor(user),
     messages: getMessagesFor('student', user.username),
     chat: getChatOverview(user),
+    groupChat: getGroupChatOverview(user),
   }
 }
 
 export function getTeacherBootstrap(user) {
+  const attendance = getTeacherAttendance()
   return {
     profile: { ...publicProfile(user), lesson: '' },
     settings: user.settings,
     schedule: getWeeklySchedule(),
     students: db.prepare('SELECT * FROM students ORDER BY seq DESC').all().map(mapStudent),
-    attendance: teacherAttendanceData(),
+    attendance: {
+      classes: attendance.classes,
+      className: attendance.className,
+      date: attendance.date,
+      students: attendance.students,
+    },
     grades: db.prepare('SELECT * FROM grades ORDER BY seq ASC').all().map(mapTeacherGrade),
     homework: db.prepare('SELECT * FROM homework ORDER BY seq DESC').all().map(mapTeacherHomework),
     messages: getMessagesFor('teacher', user.username),
     chat: getChatOverview(user),
+    groupChat: getGroupChatOverview(user),
   }
 }
 
@@ -485,6 +599,59 @@ export function getAdminBootstrap(user) {
     announcements: db.prepare('SELECT * FROM announcements ORDER BY seq DESC').all().map(mapAnnouncement),
     reports: computeAdminReports(),
     chat: getChatOverview(user),
+    groupChat: getGroupChatOverview(user),
+  }
+}
+
+function parentLinkedStudents(user) {
+  const parentKey = normalizeUsername(user?.usernameKey || user?.username)
+  if (!parentKey) return []
+  const rows = db
+    .prepare(
+      `SELECT u.username_key AS username_key
+       FROM parent_links pl
+       JOIN users u ON u.username_key = pl.student_username
+       WHERE pl.parent_username = ? AND u.role = 'student' AND u.active = 1
+       ORDER BY pl.created_at ASC, u.rowid ASC`,
+    )
+    .all(parentKey)
+  return rows.map((row) => findUser(row.username_key)).filter(Boolean)
+}
+
+export function getParentBootstrap(user) {
+  const linked = parentLinkedStudents(user)
+  const children = linked.map((child) => {
+    const childKey = child.usernameKey || normalizeUsername(child.username)
+    const className = String(child.className || '').trim()
+    const homeworkRows = className
+      ? db.prepare('SELECT * FROM homework WHERE class_name = ? ORDER BY seq DESC').all(className)
+      : db.prepare('SELECT * FROM homework ORDER BY seq DESC').all()
+    const getSubmission = db.prepare('SELECT * FROM homework_submissions WHERE homework_id = ? AND username = ?')
+    const roster = db.prepare('SELECT name FROM students WHERE username = ? LIMIT 1').get(childKey)
+    const childName = child.displayName || roster?.name || child.username
+    return {
+      username: child.username,
+      name: childName,
+      className: className || '—',
+      homework: homeworkRows.map((row) =>
+        mapStudentHomework(row, getSubmission.get(row.id, childKey), childKey),
+      ),
+      grades: studentGradeRowsFor(child).map(mapStudentGrade),
+      attendance: studentAttendanceFor(child),
+    }
+  })
+  const childNames = children.map((child) => child.name).join('، ')
+  return {
+    profile: {
+      ...publicProfile(user),
+      className: childNames || '—',
+      org: childNames || 'ولی',
+    },
+    settings: user.settings,
+    schedule: getWeeklySchedule(),
+    children,
+    messages: getMessagesFor('parent', user.username),
+    chat: [],
   }
 }
 
@@ -640,6 +807,12 @@ export function resolveHomeworkFile(user, role, fileId) {
       return { ok: false, status: 403, reason: 'forbidden', message: 'به این فایل دسترسی ندارید.' }
     }
   }
+  if (role === 'parent') {
+    const childKeys = parentLinkedStudents(user).map((child) => child.usernameKey || normalizeUsername(child.username))
+    if (!childKeys.includes(row.username)) {
+      return { ok: false, status: 403, reason: 'forbidden', message: 'به این فایل دسترسی ندارید.' }
+    }
+  }
   return { ok: true, file: row }
 }
 
@@ -728,7 +901,12 @@ export function saveAttendance({ className, date, students } = {}) {
     db.exec('ROLLBACK')
     throw err
   }
-  return { ok: true, attendance: teacherAttendanceData() }
+  const sel = resolveAttendanceSelection(
+    classCheck.value || getMeta('attendance.className', ''),
+    dateCheck.value || getMeta('attendance.date', ''),
+  )
+  const data = teacherAttendanceDataFor(sel.className, sel.date)
+  return { ok: true, attendance: { classes: sel.classes, ...data } }
 }
 
 export function updateGrade(id, { score, outOf }) {
@@ -1249,6 +1427,8 @@ function conversationIdFor(a, b) {
 export function canChatWith(me, other) {
   if (!me || !other) return false
   if (me.active === false || other.active === false) return false
+  // Parent accounts are for following their child's progress, not for chat.
+  if (me.role === 'parent' || other.role === 'parent') return false
   const meKey = chatUserKey(me)
   const otherKey = chatUserKey(other)
   if (!meKey || !otherKey || meKey === otherKey) return false
@@ -1566,4 +1746,331 @@ export function markChatRead(user, targetUsername, lastSeq) {
     END
   `).run(conversationId, meKey, nextSeq)
   return { ok: true, lastReadSeq: readCursor(conversationId, meKey) }
+}
+
+// --- Class group chat ---
+
+const GROUP_CATEGORIES = new Set(['normal', 'homework', 'announcement'])
+
+function classGroupAccess(user, className) {
+  if (!user || user.active === false) {
+    return { ok: false, status: 401, reason: 'unauthorized', message: 'نشست فعال پیدا نشد.' }
+  }
+  const name = String(className || '').trim()
+  if (!name || name.length > 80) {
+    return { ok: false, status: 400, reason: 'invalid_class', message: 'کلاس نامعتبر است.' }
+  }
+  const classes = listClassNames()
+  if (!classes.includes(name)) {
+    return { ok: false, status: 404, reason: 'not_found', message: 'کلاس پیدا نشد.' }
+  }
+  if (user.role === 'admin' || user.role === 'teacher') return { ok: true, className: name }
+  if (user.role === 'student' && String(user.className || '').trim() === name) {
+    return { ok: true, className: name }
+  }
+  return { ok: false, status: 403, reason: 'forbidden', message: 'به گروه این کلاس دسترسی ندارید.' }
+}
+
+function classRosterCount(className) {
+  const cls = db.prepare('SELECT students FROM classes WHERE name = ?').get(className)
+  const roster = Number(
+    db.prepare('SELECT COUNT(*) AS count FROM students WHERE class_name = ?').get(className)?.count || 0,
+  )
+  return Math.max(Number(cls?.students || 0), roster)
+}
+
+function groupReadCursor(className, username) {
+  const row = db
+    .prepare('SELECT last_read_seq FROM group_reads WHERE class_name = ? AND username = ?')
+    .get(className, username)
+  return Number(row?.last_read_seq || 0)
+}
+
+function mapGroupAttachment(row) {
+  if (!row) return null
+  return {
+    id: row.id,
+    name: row.original_name,
+    mime: row.mime,
+    kind: row.kind === 'video' ? 'video' : 'image',
+    size: row.size,
+    url: `/api/portal/group-chat-files/${row.id}`,
+  }
+}
+
+export function getGroupChatOverview(user) {
+  if (!user || user.role === 'parent') return []
+  const myKey = chatUserKey(user)
+  const allClasses = listClassNames()
+  const ownClass = String(user.className || '').trim()
+  const classes =
+    user.role === 'student' ? (ownClass && allClasses.includes(ownClass) ? [ownClass] : []) : allClasses
+
+  const getLast = db.prepare('SELECT * FROM group_messages WHERE class_name = ? ORDER BY seq DESC LIMIT 1')
+  const getAttKind = db.prepare('SELECT kind FROM group_attachments WHERE message_id = ?')
+  const getUnread = db.prepare(`
+    SELECT COUNT(*) AS count FROM group_messages
+    WHERE class_name = ? AND sender != ?
+      AND seq > COALESCE(
+        (SELECT last_read_seq FROM group_reads WHERE class_name = ? AND username = ?), 0
+      )
+  `)
+
+  const items = classes.map((name) => {
+    const cls = db.prepare('SELECT teacher FROM classes WHERE name = ?').get(name)
+    const last = getLast.get(name)
+    const lastKind = last ? String(getAttKind.get(last.id)?.kind || '') : ''
+    const unread = Number(getUnread.get(name, myKey, name, myKey)?.count || 0)
+    const preview = last
+      ? last.body || (lastKind === 'video' ? 'فیلم' : lastKind === 'image' ? 'عکس' : '')
+      : ''
+    return {
+      className: name,
+      title: name,
+      teacher: cls?.teacher || '—',
+      members: classRosterCount(name),
+      unread,
+      lastMessage: preview,
+      lastKind,
+      lastCategory: last?.category || '',
+      lastAt: last?.created_at || '',
+      lastSender: last ? (last.sender === myKey ? 'me' : 'them') : '',
+      lastSenderName: last?.sender_name || '',
+    }
+  })
+
+  items.sort((a, b) => {
+    const aHas = a.lastAt ? 1 : 0
+    const bHas = b.lastAt ? 1 : 0
+    if (aHas !== bHas) return bHas - aHas
+    if (a.lastAt && b.lastAt && a.lastAt !== b.lastAt) return a.lastAt < b.lastAt ? 1 : -1
+    return String(a.title).localeCompare(String(b.title), 'fa')
+  })
+  return items
+}
+
+export function getGroupChatMessages(user, className) {
+  const access = classGroupAccess(user, className)
+  if (!access.ok) return access
+  const name = access.className
+  const myKey = chatUserKey(user)
+  const rows = db
+    .prepare(`
+      SELECT * FROM (
+        SELECT * FROM group_messages WHERE class_name = ? ORDER BY seq DESC LIMIT 300
+      ) ORDER BY seq ASC
+    `)
+    .all(name)
+  const attachmentsByMessage = new Map()
+  if (rows.length) {
+    const placeholders = rows.map(() => '?').join(',')
+    const attRows = db
+      .prepare(`SELECT * FROM group_attachments WHERE message_id IN (${placeholders})`)
+      .all(...rows.map((row) => row.id))
+    for (const att of attRows) attachmentsByMessage.set(att.message_id, mapGroupAttachment(att))
+  }
+  const messages = rows.map((row) => ({
+    id: row.id,
+    seq: Number(row.seq),
+    sender: row.sender === myKey ? 'me' : 'them',
+    senderName: row.sender_name || '',
+    senderRole: row.sender_role || '',
+    category: row.category || 'normal',
+    body: row.body,
+    attachment: attachmentsByMessage.get(row.id) || null,
+    createdAt: row.created_at,
+  }))
+  const lastSeq = messages.length ? messages[messages.length - 1].seq : 0
+  const cls = db.prepare('SELECT teacher FROM classes WHERE name = ?').get(name)
+  return {
+    ok: true,
+    group: {
+      className: name,
+      title: name,
+      teacher: cls?.teacher || '—',
+      members: classRosterCount(name),
+    },
+    messages,
+    lastSeq,
+    myLastReadSeq: groupReadCursor(name, myKey),
+  }
+}
+
+export function sendGroupMessage(user, className, payload = {}) {
+  const access = classGroupAccess(user, className)
+  if (!access.ok) return access
+  const name = access.className
+
+  const isObjectPayload = payload !== null && typeof payload === 'object'
+  const rawBody = isObjectPayload ? payload.body : payload
+  const rawFile = isObjectPayload && payload.file && typeof payload.file === 'object' ? payload.file : null
+
+  const bodyCheck = validateText(rawBody, { label: 'متن پیام', max: 2000, required: false })
+  if (!bodyCheck.ok) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: bodyCheck.message }
+  }
+  const caption = bodyCheck.value || ''
+
+  let category = 'normal'
+  if (user.role === 'teacher' || user.role === 'admin') {
+    const requested = String((isObjectPayload && payload.category) || 'normal')
+    if (GROUP_CATEGORIES.has(requested)) category = requested
+  }
+
+  if (!rawFile && !caption) {
+    return { ok: false, status: 400, reason: 'invalid_payload', message: 'متن پیام یا عکس/فیلم را وارد کنید.' }
+  }
+
+  let validatedFile = null
+  if (rawFile) {
+    const buffer = rawFile.buffer
+    if (!buffer || typeof buffer.length !== 'number' || buffer.length === 0) {
+      return { ok: false, status: 400, reason: 'invalid_file', message: 'فایل انتخاب‌شده خالی یا نامعتبر است.' }
+    }
+    if (buffer.length > MAX_CHAT_MEDIA_SIZE) {
+      return {
+        ok: false,
+        status: 413,
+        reason: 'file_too_large',
+        message: `حجم فایل نباید بیشتر از ${toFaDigits(Math.round(MAX_CHAT_MEDIA_SIZE / (1024 * 1024)))} مگابایت باشد.`,
+      }
+    }
+    const mime = detectChatMediaMime(buffer)
+    if (!mime) {
+      return {
+        ok: false,
+        status: 400,
+        reason: 'unsupported_file_type',
+        message: 'فقط عکس (JPG، PNG، WebP، GIF) یا فیلم (MP4، WebM، MOV) قابل ارسال است.',
+      }
+    }
+    const kind = mime.startsWith('video/') ? 'video' : 'image'
+    if (kind === 'image' && buffer.length > MAX_CHAT_IMAGE_SIZE) {
+      return {
+        ok: false,
+        status: 413,
+        reason: 'file_too_large',
+        message: `حجم عکس نباید بیشتر از ${toFaDigits(Math.round(MAX_CHAT_IMAGE_SIZE / (1024 * 1024)))} مگابایت باشد.`,
+      }
+    }
+    validatedFile = {
+      originalName: rawFile.originalName || (kind === 'video' ? 'video' : 'photo'),
+      buffer,
+      mime,
+      kind,
+    }
+  }
+
+  const myKey = chatUserKey(user)
+  const now = new Date().toISOString()
+  const id = uid('gm')
+  const attachmentId = validatedFile ? uid('gma') : ''
+  const saved = validatedFile ? saveChatBuffer(validatedFile.buffer, validatedFile.mime) : null
+
+  db.exec('BEGIN')
+  let seq = 0
+  try {
+    const info = db
+      .prepare(`
+        INSERT INTO group_messages (class_name, id, sender, sender_name, sender_role, category, body, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+      .run(name, id, myKey, user.displayName || user.username, user.role, category, caption, now)
+    seq = Number(info.lastInsertRowid || 0)
+    if (seq <= 0) {
+      const row = db.prepare('SELECT seq FROM group_messages WHERE id = ?').get(id)
+      seq = Number(row?.seq || 0)
+    }
+    if (saved && validatedFile) {
+      db.prepare(`
+        INSERT INTO group_attachments
+          (id, message_id, class_name, uploader, original_name, stored_name, mime, kind, size, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        attachmentId,
+        id,
+        name,
+        myKey,
+        validatedFile.originalName,
+        saved.storedName,
+        validatedFile.mime,
+        validatedFile.kind,
+        saved.size,
+        now,
+      )
+    }
+    db.prepare(`
+      INSERT INTO group_reads (class_name, username, last_read_seq)
+      VALUES (?, ?, ?)
+      ON CONFLICT(class_name, username)
+      DO UPDATE SET last_read_seq = CASE
+        WHEN excluded.last_read_seq > group_reads.last_read_seq THEN excluded.last_read_seq
+        ELSE group_reads.last_read_seq
+      END
+    `).run(name, myKey, seq)
+    db.exec('COMMIT')
+  } catch (err) {
+    db.exec('ROLLBACK')
+    if (saved) deleteStoredFile(saved.storedName)
+    throw err
+  }
+
+  return {
+    ok: true,
+    item: {
+      id,
+      seq,
+      sender: 'me',
+      senderName: user.displayName || user.username,
+      senderRole: user.role,
+      category,
+      body: caption,
+      attachment:
+        saved && validatedFile
+          ? {
+              id: attachmentId,
+              name: validatedFile.originalName,
+              mime: validatedFile.mime,
+              kind: validatedFile.kind,
+              size: saved.size,
+              url: `/api/portal/group-chat-files/${attachmentId}`,
+            }
+          : null,
+      createdAt: now,
+    },
+  }
+}
+
+export function resolveGroupChatFile(user, fileId) {
+  const row = db.prepare('SELECT * FROM group_attachments WHERE id = ?').get(fileId)
+  if (!row) return { ok: false, status: 404, reason: 'not_found', message: 'فایل پیدا نشد.' }
+  const access = classGroupAccess(user, row.class_name)
+  if (!access.ok) {
+    return { ok: false, status: 403, reason: 'forbidden', message: 'به این فایل دسترسی ندارید.' }
+  }
+  return { ok: true, file: row }
+}
+
+export function markGroupChatRead(user, className, lastSeq) {
+  const access = classGroupAccess(user, className)
+  if (!access.ok) return access
+  const name = access.className
+  const myKey = chatUserKey(user)
+  const maxRow = db
+    .prepare('SELECT COALESCE(MAX(seq), 0) AS maxSeq FROM group_messages WHERE class_name = ?')
+    .get(name)
+  const maxSeq = Number(maxRow?.maxSeq || 0)
+  const requested = Number(lastSeq)
+  const nextSeq = Number.isFinite(requested) ? Math.min(Math.max(0, Math.floor(requested)), maxSeq) : maxSeq
+  if (nextSeq <= 0) return { ok: true, lastReadSeq: groupReadCursor(name, myKey) }
+  db.prepare(`
+    INSERT INTO group_reads (class_name, username, last_read_seq)
+    VALUES (?, ?, ?)
+    ON CONFLICT(class_name, username)
+    DO UPDATE SET last_read_seq = CASE
+      WHEN excluded.last_read_seq > group_reads.last_read_seq THEN excluded.last_read_seq
+      ELSE group_reads.last_read_seq
+    END
+  `).run(name, myKey, nextSeq)
+  return { ok: true, lastReadSeq: groupReadCursor(name, myKey) }
 }

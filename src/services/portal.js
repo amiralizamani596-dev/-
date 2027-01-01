@@ -70,7 +70,20 @@ export const portalApi = {
     markMessageRead: (id) => mutation(`/api/portal/student/messages/${encodeURIComponent(id)}/read`, 'PATCH'),
     replyMessage: (id, body) => mutation(`/api/portal/student/messages/${encodeURIComponent(id)}/reply`, 'POST', body),
   },
+  parent: {
+    markMessageRead: (id) => mutation(`/api/portal/parent/messages/${encodeURIComponent(id)}/read`, 'PATCH'),
+    replyMessage: (id, body) => mutation(`/api/portal/parent/messages/${encodeURIComponent(id)}/reply`, 'POST', body),
+  },
   teacher: {
+    attendance: (className, date) => {
+      const params = new URLSearchParams()
+      if (className) params.set('className', className)
+      if (date) params.set('date', date)
+      const qs = params.toString()
+      return mutation(`/api/portal/teacher/attendance${qs ? `?${qs}` : ''}`, 'GET')
+    },
+    markAllPresent: (body) => mutation('/api/portal/teacher/attendance/all-present', 'POST', body),
+    setAttendanceStatus: (id, body) => mutation(`/api/portal/teacher/attendance/${encodeURIComponent(id)}`, 'PATCH', body),
     saveAttendance: (body) => mutation('/api/portal/teacher/attendance', 'PUT', body),
     updateGrade: (id, body) => mutation(`/api/portal/teacher/grades/${encodeURIComponent(id)}`, 'PATCH', body),
     addGrade: (body) => mutation('/api/portal/teacher/grades', 'POST', body),
@@ -97,5 +110,13 @@ export const portalApi = {
     updateUser: (id, body) => mutation(`/api/portal/admin/users/${encodeURIComponent(id)}`, 'PATCH', body),
     resetUserPassword: (id, body) => mutation(`/api/portal/admin/users/${encodeURIComponent(id)}/password`, 'POST', body),
     deleteUser: (id) => mutation(`/api/portal/admin/users/${encodeURIComponent(id)}`, 'DELETE'),
+  },
+  groupChat: {
+    overview: () => mutation('/api/portal/group-chat', 'GET'),
+    messages: (className) => mutation(`/api/portal/group-chat/${encodeURIComponent(className)}/messages`, 'GET'),
+    sendMessage: (className, payload) =>
+      mutation(`/api/portal/group-chat/${encodeURIComponent(className)}/messages`, 'POST', payload),
+    markRead: (className, lastSeq) =>
+      mutation(`/api/portal/group-chat/${encodeURIComponent(className)}/read`, 'POST', { lastSeq }),
   },
 }

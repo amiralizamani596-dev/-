@@ -229,6 +229,51 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'ready',
     summary TEXT NOT NULL DEFAULT ''
   );
+
+  CREATE TABLE IF NOT EXISTS parent_links (
+    parent_username TEXT NOT NULL,
+    student_username TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (parent_username, student_username)
+  );
+
+  CREATE TABLE IF NOT EXISTS group_messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    class_name TEXT NOT NULL,
+    sender TEXT NOT NULL,
+    sender_name TEXT NOT NULL DEFAULT '',
+    sender_role TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'normal',
+    body TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_group_messages_class
+    ON group_messages(class_name, seq);
+
+  CREATE TABLE IF NOT EXISTS group_reads (
+    class_name TEXT NOT NULL,
+    username TEXT NOT NULL,
+    last_read_seq INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (class_name, username)
+  );
+
+  CREATE TABLE IF NOT EXISTS group_attachments (
+    id TEXT PRIMARY KEY,
+    message_id TEXT NOT NULL UNIQUE,
+    class_name TEXT NOT NULL,
+    uploader TEXT NOT NULL,
+    original_name TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_group_attachments_class
+    ON group_attachments(class_name);
 `)
 
 function ensureColumn(table, column, definition) {
@@ -301,7 +346,7 @@ function seedUsers() {
       const username = String(u.username || '').trim()
       if (!username) return
       const usernameKey = String(u.usernameKey || username).toLowerCase()
-      const role = ['student', 'teacher', 'admin'].includes(u.role) ? u.role : 'student'
+      const role = ['student', 'teacher', 'admin', 'parent'].includes(u.role) ? u.role : 'student'
       let className = String(u.className || '').trim()
       if (usernameKey === 'student' && !className) className = 'هشتم پویش'
       const passwordHash = u.passwordHash || bcrypt.hashSync('1234', SALT_ROUNDS)
@@ -419,6 +464,14 @@ export function rolesForAudience(audience) {
   const roles = new Set()
   if (text.includes('دانش‌آموز') || text.includes('همه') || text.includes('اولیا')) roles.add('student')
   if (text.includes('دبیر') || text.includes('معلم') || text.includes('همه') || text.includes('کارکنان')) roles.add('teacher')
+  if (
+    text.includes('اولیا') ||
+    text.includes('والدین') ||
+    text.includes('خانواده') ||
+    text.includes('همه')
+  ) {
+    roles.add('parent')
+  }
   if (!roles.size) {
     roles.add('student')
     roles.add('teacher')
@@ -508,8 +561,67 @@ function runDataMigrations() {
   }
 }
 
+// Demo parent account linked to the demo student, so the parent panel can be
+// tried out right away. Existing installations get this once, only when the
+// username "parent" is still free.
+function ensureDemoParentUser() {
+  const flag = db.prepare("SELECT value FROM meta WHERE key = 'migration.demo_parent_v1'").get()
+  if (flag) return
+  const existing = db.prepare("SELECT id FROM users WHERE username_key = 'parent'").get()
+  if (!existing) {
+    const now = new Date().toISOString()
+    const student = db
+      .prepare("SELECT username_key FROM users WHERE username_key = 'student' AND role = 'student'")
+      .get()
+    db.exec('BEGIN')
+    try {
+      db.prepare(`
+        INSERT INTO users (id, username, username_key, password_hash, role, display_name, class_name, active, created_at)
+        VALUES (?, 'parent', 'parent', ?, 'parent', ?, '', 1, ?)
+      `).run('usr-demo-parent', bcrypt.hashSync('1234', SALT_ROUNDS), 'ولی نمونه', now)
+      if (student?.username_key) {
+        db.prepare(
+          'INSERT OR IGNORE INTO parent_links (parent_username, student_username, created_at) VALUES (?, ?, ?)',
+        ).run('parent', student.username_key, now)
+      }
+      db.prepare("INSERT INTO meta (key, value) VALUES ('migration.demo_parent_v1', ?)").run(now)
+      db.exec('COMMIT')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+    return
+  }
+  db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('migration.demo_parent_v1', ?)").run(
+    new Date().toISOString(),
+  )
+}
+
+// Make sure previously-sent announcements also reach the parent role (and any
+// other audience role added later) without duplicating existing copies.
+function ensureAnnouncementRoleDelivery() {
+  const flag = db.prepare("SELECT value FROM meta WHERE key = 'migration.parent_announcement_delivery_v1'").get()
+  if (flag) return
+  const rows = db.prepare("SELECT * FROM announcements WHERE status = 'sent'").all()
+  for (const row of rows) {
+    deliverAnnouncement({
+      id: row.id,
+      title: row.title,
+      audience: row.audience,
+      date: row.date,
+      status: row.status,
+      body: row.body,
+    })
+  }
+  db.prepare("INSERT INTO meta (key, value) VALUES ('migration.parent_announcement_delivery_v1', ?)").run(
+    new Date().toISOString(),
+  )
+}
+
 ensureSeeded()
 runDataMigrations()
+ensureDemoParentUser()
+ensureAnnouncementRoleDelivery()
 
 export function getMeta(key, fallback = '') {
   const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key)

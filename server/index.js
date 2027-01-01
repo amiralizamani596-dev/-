@@ -32,6 +32,15 @@ import {
   getStudentBootstrap,
   getTeacherBootstrap,
   getAdminBootstrap,
+  getParentBootstrap,
+  getTeacherAttendance,
+  setAttendanceStatus,
+  markAllAttendancePresent,
+  getGroupChatOverview,
+  getGroupChatMessages,
+  sendGroupMessage,
+  resolveGroupChatFile,
+  markGroupChatRead,
   submitHomework,
   getHomeworkSubmissions,
   resolveHomeworkFile,
@@ -89,7 +98,7 @@ const PORT = Number(process.env.PORT || 3001)
 const SESSION_COOKIE = 'madreseyar_session'
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12 // 12 hours
 const isProd = process.env.NODE_ENV === 'production'
-const ROLES = ['student', 'teacher', 'admin']
+const ROLES = ['student', 'teacher', 'admin', 'parent']
 
 // Vite build output. The backend serves it when present (single-server / hosted mode);
 // `npm run dev` keeps using Vite directly and is unaffected.
@@ -443,6 +452,8 @@ app.get('/api/portal/bootstrap', (req, res) => {
       ...base,
       users: listUsers(),
     }
+  } else if (session.role === 'parent') {
+    data = getParentBootstrap(user)
   } else {
     return res.status(400).json({ ok: false, reason: 'invalid_role', message: 'نقش نامعتبر است.' })
   }
@@ -552,7 +563,42 @@ app.post('/api/portal/student/messages/:id/reply', (req, res) => {
   sendResult(res, replyToMessage('student', session.username, req.params.id, req.body?.body))
 })
 
+// --- Parent read/reply on school messages ---
+app.patch('/api/portal/parent/messages/:id/read', (req, res) => {
+  const session = requireRole(req, res, 'parent')
+  if (!session) return
+  sendResult(res, markMessageRead('parent', session.username, req.params.id))
+})
+
+app.post('/api/portal/parent/messages/:id/reply', (req, res) => {
+  const session = requireRole(req, res, 'parent')
+  if (!session) return
+  sendResult(res, replyToMessage('parent', session.username, req.params.id, req.body?.body))
+})
+
 // --- Teacher mutations ---
+app.get('/api/portal/teacher/attendance', (req, res) => {
+  const session = requireRole(req, res, 'teacher')
+  if (!session) return
+  const className = req.query?.className || req.query?.class || ''
+  const date = req.query?.date || ''
+  sendResult(res, getTeacherAttendance({ className, date }))
+})
+
+app.post('/api/portal/teacher/attendance/all-present', (req, res) => {
+  const session = requireRole(req, res, 'teacher')
+  if (!session) return
+  const { className, date } = req.body || {}
+  sendResult(res, markAllAttendancePresent({ className, date }))
+})
+
+app.patch('/api/portal/teacher/attendance/:id', (req, res) => {
+  const session = requireRole(req, res, 'teacher')
+  if (!session) return
+  const { status, className, date } = req.body || {}
+  sendResult(res, setAttendanceStatus({ id: req.params.id, status, className, date }))
+})
+
 app.put('/api/portal/teacher/attendance', (req, res) => {
   const session = requireRole(req, res, 'teacher')
   if (!session) return
@@ -685,6 +731,83 @@ app.post('/api/portal/chat/:username/read', (req, res) => {
   sendResult(res, markChatRead(user, req.params.username, req.body?.lastSeq))
 })
 
+// --- Class group chat (teacher/admin: all classes, students: own class) ---
+app.get('/api/portal/group-chat', (req, res) => {
+  const user = currentChatUser(req, res)
+  if (!user) return
+  return res.json({ ok: true, groups: getGroupChatOverview(user) })
+})
+
+app.get('/api/portal/group-chat/:className/messages', (req, res) => {
+  const user = currentChatUser(req, res)
+  if (!user) return
+  sendResult(res, getGroupChatMessages(user, req.params.className))
+})
+
+app.post(
+  '/api/portal/group-chat/:className/messages',
+  (req, res, next) => {
+    const user = currentChatUser(req, res)
+    if (!user) return
+    req.chatUser = user
+    next()
+  },
+  chatUpload,
+  (req, res) => {
+    const file = req.file
+      ? {
+          originalName: decodeOriginalName(req.file.originalname),
+          buffer: req.file.buffer,
+        }
+      : null
+    sendResult(
+      res,
+      sendGroupMessage(req.chatUser, req.params.className, {
+        body: req.body?.body,
+        category: req.body?.category,
+        file,
+      }),
+      201,
+    )
+  },
+)
+
+app.post('/api/portal/group-chat/:className/read', (req, res) => {
+  const user = currentChatUser(req, res)
+  if (!user) return
+  sendResult(res, markGroupChatRead(user, req.params.className, req.body?.lastSeq))
+})
+
+app.get('/api/portal/group-chat-files/:id', (req, res) => {
+  const user = currentChatUser(req, res)
+  if (!user) return
+  const result = resolveGroupChatFile(user, req.params.id)
+  if (!result.ok) {
+    return res.status(result.status || 404).json({
+      ok: false,
+      reason: result.reason || 'not_found',
+      message: result.message || 'فایل پیدا نشد.',
+    })
+  }
+  const file = result.file
+  const filePath = path.join(UPLOAD_DIR, path.basename(String(file.stored_name || '')))
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ ok: false, reason: 'not_found', message: 'فایل روی سرور پیدا نشد.' })
+  }
+  const download = req.query.download === '1'
+  const asciiFallback = String(file.original_name || 'file')
+    .replace(/[^\x20-\x7e]/g, '_')
+    .replace(/["\\]/g, '_')
+  const encoded = encodeURIComponent(String(file.original_name || 'file'))
+  res.setHeader('Content-Type', file.mime)
+  res.setHeader(
+    'Content-Disposition',
+    `${download ? 'attachment' : 'inline'}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`,
+  )
+  res.setHeader('Cache-Control', 'private, max-age=3600')
+  return res.sendFile(filePath)
+})
+
 // --- Admin mutations ---
 app.post('/api/portal/admin/students', (req, res) => {
   const session = requireRole(req, res, 'admin')
@@ -759,7 +882,7 @@ app.get('/api/portal/admin/users', (req, res) => {
 app.post('/api/portal/admin/users', async (req, res) => {
   const session = requireRole(req, res, 'admin')
   if (!session) return
-  const { username, password, role, displayName, className } = req.body || {}
+  const { username, password, role, displayName, className, childUsername } = req.body || {}
 
   if (!role || !ROLES.includes(role)) {
     return res.status(400).json({ ok: false, reason: 'invalid_role', message: 'نقش نامعتبر است.' })
@@ -795,15 +918,28 @@ app.post('/api/portal/admin/users', async (req, res) => {
     return res.status(400).json({ ok: false, reason: classNameCheck.reason, message: classNameCheck.message })
   }
 
+  const childCheck = validateText(childUsername, {
+    label: 'نام کاربری دانش‌آموز',
+    max: 64,
+    required: false,
+  })
+  if (!childCheck.ok) {
+    return res.status(400).json({ ok: false, reason: childCheck.reason, message: childCheck.message })
+  }
+
   const result = await createUser({
     username: u,
     password,
     role,
     displayName: displayNameCheck.value,
     className: classNameCheck.value,
+    childUsername: childCheck.value,
   })
 
   if (!result.ok) {
+    if (result.reason === 'invalid_child') {
+      return res.status(400).json({ ok: false, reason: result.reason, message: result.message })
+    }
     return res.status(409).json({ ok: false, reason: 'username_taken', message: 'این نام کاربری قبلاً ثبت شده است.' })
   }
 
@@ -841,6 +977,17 @@ app.patch('/api/portal/admin/users/:id', (req, res) => {
     }
     patch.className = classNameCheck.value
   }
+  if (req.body?.childUsername !== undefined) {
+    const childCheck = validateText(req.body.childUsername, {
+      label: 'نام کاربری دانش‌آموز',
+      max: 64,
+      required: false,
+    })
+    if (!childCheck.ok) {
+      return res.status(400).json({ ok: false, reason: childCheck.reason, message: childCheck.message })
+    }
+    patch.childUsername = childCheck.value
+  }
   if (req.body?.role !== undefined) {
     if (!ROLES.includes(req.body.role)) {
       return res.status(400).json({ ok: false, reason: 'invalid_role', message: 'نقش نامعتبر است.' })
@@ -871,7 +1018,11 @@ app.patch('/api/portal/admin/users/:id', (req, res) => {
 
   const result = updateUser(target.id, patch)
   if (!result.ok) {
-    return res.status(400).json({ ok: false, reason: result.reason || 'invalid_payload', message: 'به‌روزرسانی کاربر انجام نشد.' })
+    return res.status(400).json({
+      ok: false,
+      reason: result.reason || 'invalid_payload',
+      message: result.message || 'به‌روزرسانی کاربر انجام نشد.',
+    })
   }
 
   cancelSessionsForUserChange(target.username, result.user)

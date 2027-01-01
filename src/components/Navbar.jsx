@@ -11,7 +11,7 @@ const links = [
   { id: 'faq', href: '#faq', label: 'پرسش‌ها' },
 ]
 
-export default function Navbar({ onStudentLogin, onStaffLogin }) {
+export default function Navbar({ onStudentLogin, onParentLogin, onStaffLogin }) {
   const [open, setOpen] = useState(false)
   const [scrolled, setScrolled] = useState(false)
   const [activeId, setActiveId] = useState('')
@@ -103,6 +103,10 @@ export default function Navbar({ onStudentLogin, onStaffLogin }) {
             <button type="button" className="btn btn-secondary" onClick={() => { setOpen(false); onStaffLogin?.() }} title="انتخاب ورود مدیر یا دبیر" aria-label="ورود مدیر یا دبیر - انتخاب نقش و ورود">
               <Icon name="users" size={18} />
               <span>ورود مدیر یا دبیر</span>
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={() => { setOpen(false); onParentLogin?.() }} title="ورود به پنل والدین" aria-label="ورود اولیا - باز کردن پنل والدین">
+              <Icon name="user" size={18} />
+              <span>ورود اولیا</span>
             </button>
             <button type="button" className="btn btn-primary" onClick={() => { setOpen(false); onStudentLogin?.() }} title="باز کردن حساب کاربری دانش‌آموز" aria-label="ورود به حساب دانش‌آموز - باز کردن پنل دانش‌آموز">
               <Icon name="graduationCap" size={18} />
